@@ -75,13 +75,14 @@ class ControllerStateTests(unittest.TestCase):
         self.assertNotIn("circle", copy.buttons)
 
     def test_xbox_face_layout(self):
-        # En Xbox: norte=Y (triangulo), oeste=X (cuadrado).
+        # xpad usa BTN_X (alias de NORTH) y BTN_Y (alias de WEST): el mapeo
+        # posicional del DS4 ya es el correcto, sin intercambio.
         controller_view.apply_event(
             self.state, e.EV_KEY, e.BTN_NORTH, 1, layout="xbox")
         controller_view.apply_event(
             self.state, e.EV_KEY, e.BTN_WEST, 1, layout="xbox")
-        self.assertIn("triangle", self.state.buttons)
         self.assertIn("square", self.state.buttons)
+        self.assertIn("triangle", self.state.buttons)
 
     def test_ps4_face_layout(self):
         controller_view.apply_event(self.state, e.EV_KEY, e.BTN_NORTH, 1)

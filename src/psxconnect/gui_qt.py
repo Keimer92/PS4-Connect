@@ -351,6 +351,8 @@ class ResultDialog(QDialog):
 class PadTab(QWidget):
     """Pestana de un mando: dibujo, metricas, drift y motores."""
 
+    activity = Signal()
+
     def __init__(self, mac: str = "", device_path: str = "",
                  layout: str = "ps4", title: str = "", parent=None):
         super().__init__(parent)
@@ -561,6 +563,7 @@ class PadTab(QWidget):
 
     # -- eventos ----------------------------------------------------------
     def _on_state(self, state) -> None:
+        previous = self._state
         self._state = state
         self.view.set_state(state)
         for name, label in self.axis_labels.items():
@@ -579,8 +582,15 @@ class PadTab(QWidget):
             pressed.add("l2")
         if state.r2 > 20:
             pressed.add("r2")
+        new_pressed = pressed - self._tested
         self._tested |= pressed
         self.buttons_value.setText(f"{len(self._tested)}/{len(ALL_BUTTONS)}")
+
+        # Lleva la pestana de este mando al frente cuando se pulsa algo nuevo.
+        trigger_edge = ((state.l2 > 20 >= previous.l2)
+                        or (state.r2 > 20 >= previous.r2))
+        if new_pressed or state.hat != previous.hat or trigger_edge:
+            self.activity.emit()
 
         left = math.hypot(state.lx - 128, state.ly - 128) / 127.0
         right = math.hypot(state.rx - 128, state.ry - 128) / 127.0
@@ -956,17 +966,21 @@ class MainWindow(QMainWindow):
                 if mac not in self._tab_order:
                     self._tab_order[mac] = self._next_order["ps4"]
                     self._next_order["ps4"] += 1
-                self.pad_tabs[mac] = PadTab(mac=mac)
-                self.tabs.addTab(self.pad_tabs[mac], "")
+                tab = PadTab(mac=mac)
+                tab.activity.connect(lambda t=tab: self._activate_tab(t))
+                self.pad_tabs[mac] = tab
+                self.tabs.addTab(tab, "")
         for key in sorted(xbox_devices):
             if key not in self.pad_tabs:
                 if key not in self._tab_order:
                     self._tab_order[key] = self._next_order["xbox"]
                     self._next_order["xbox"] += 1
                 device = xbox_devices[key]
-                self.pad_tabs[key] = PadTab(
-                    device_path=device.path, layout="xbox", title=device.name)
-                self.tabs.addTab(self.pad_tabs[key], "")
+                tab = PadTab(device_path=device.path, layout="xbox",
+                             title=device.name)
+                tab.activity.connect(lambda t=tab: self._activate_tab(t))
+                self.pad_tabs[key] = tab
+                self.tabs.addTab(tab, "")
 
         if self.pad_tabs:
             if self._placeholder is not None:
@@ -1000,6 +1014,10 @@ class MainWindow(QMainWindow):
 
         self._update_header(current, bool(xbox_devices))
         self._update_led_views()
+
+    def _activate_tab(self, tab) -> None:
+        if self.tabs.currentWidget() is not tab:
+            self.tabs.setCurrentWidget(tab)
 
     def _update_header(self, current: dict[str, str],
                        xbox_present: bool = False) -> None:
