@@ -22,7 +22,7 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 ## Estado actual
 
 - Fases 1-3 hechas: paquete Python + CLI + tests, RPM con udev/polkit, GUI Qt.
-- 97 tests (`python3 -m unittest discover -s tests`).
+- 98 tests (`python3 -m unittest discover -s tests`).
 - Instalado en el sistema del autor con `pip install --user .` y servicio de
   usuario `psx-connect.service`.
 - El RPM se genera en `rpmbuild/RPMS/noarch/psx-connect-*.rpm`.

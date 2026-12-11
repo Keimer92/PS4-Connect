@@ -55,6 +55,19 @@ class ControllerState:
                                self.ry, self.l2, self.r2, self.hat)
 
 
+def should_activate_tab(previous: ControllerState,
+                        current: ControllerState) -> bool:
+    """True si el estado cambio lo bastante como para llevar la pestana
+    del mando al frente (botones nuevos, D-pad nuevo o trigger nuevo)."""
+    if current.hat != previous.hat:
+        return True
+    if current.l2 > 20 and previous.l2 <= 20:
+        return True
+    if current.r2 > 20 and previous.r2 <= 20:
+        return True
+    return bool(set(current.buttons) - set(previous.buttons))
+
+
 def drift_offsets(samples: list[ControllerState]) -> dict[str, float] | None:
     """Desviacion media respecto al centro (128) de cada eje."""
     if not samples:
@@ -99,6 +112,15 @@ def apply_event(state: ControllerState, ev_type: int, code: int,
     """
     from evdev import ecodes as e
     buttons, axes, hats = _maps()
+    if layout == "xbox":
+        # En Xbox, BTN_NORTH es X y BTN_WEST es Y. La vista interna usa
+        # sur=cruz, este=circulo, norte=triangulo, oeste=cuadrado, asi que
+        # se intercambian X<->Y para que el mando se vea como un Xbox.
+        buttons = dict(buttons)
+        buttons.pop(e.BTN_NORTH, None)
+        buttons.pop(e.BTN_WEST, None)
+        buttons[e.BTN_NORTH] = "square"
+        buttons[e.BTN_WEST] = "triangle"
     if ev_type == e.EV_KEY:
         name = buttons.get(code)
         if name is None:

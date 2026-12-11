@@ -40,6 +40,7 @@ from .controller_view import (
     GamepadReader,
     RumblePlayer,
     drift_offsets,
+    should_activate_tab,
 )
 from .graphs import LineGraph
 from .inputdev import working_controller_mac
@@ -587,9 +588,7 @@ class PadTab(QWidget):
         self.buttons_value.setText(f"{len(self._tested)}/{len(ALL_BUTTONS)}")
 
         # Lleva la pestana de este mando al frente cuando se pulsa algo nuevo.
-        trigger_edge = ((state.l2 > 20 >= previous.l2)
-                        or (state.r2 > 20 >= previous.r2))
-        if new_pressed or state.hat != previous.hat or trigger_edge:
+        if should_activate_tab(previous, state):
             self.activity.emit()
 
         left = math.hypot(state.lx - 128, state.ly - 128) / 127.0

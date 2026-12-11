@@ -1,4 +1,4 @@
 # Permite al usuario de la sesion usar /dev/uinput (gamepad virtual).
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
-# Mandos Xbox (xpad/xpadneo): acceso del usuario de la sesion a su event.
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="045e", TAG+="uaccess"
+# Mandos reales (PS4/Xbox): acceso del usuario de la sesion a sus eventos.
+SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"

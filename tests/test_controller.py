@@ -75,8 +75,8 @@ class ControllerStateTests(unittest.TestCase):
         self.assertNotIn("circle", copy.buttons)
 
     def test_xbox_face_layout(self):
-        # xpad usa BTN_X (alias de NORTH) y BTN_Y (alias de WEST): el mapeo
-        # posicional del DS4 ya es el correcto, sin intercambio.
+        # xpad: BTN_NORTH es X, BTN_WEST es Y. La vista interna tiene
+        # norte=triangulo, oeste=cuadrado, asi que se intercambian.
         controller_view.apply_event(
             self.state, e.EV_KEY, e.BTN_NORTH, 1, layout="xbox")
         controller_view.apply_event(
@@ -90,6 +90,27 @@ class ControllerStateTests(unittest.TestCase):
         self.assertIn("square", self.state.buttons)
         self.assertIn("triangle", self.state.buttons)
 
+
+
+    def test_should_activate_tab(self):
+        from psxconnect.controller_view import should_activate_tab
+        empty = controller_view.ControllerState()
+        with_button = controller_view.ControllerState(
+            buttons={"cross"}, lx=128, ly=128, rx=128, ry=128,
+            l2=0, r2=0, hat=(0, 0))
+        other_hat = controller_view.ControllerState(
+            buttons=set(), lx=128, ly=128, rx=128, ry=128,
+            l2=0, r2=0, hat=(1, 0))
+        trigger = controller_view.ControllerState(
+            buttons=set(), lx=128, ly=128, rx=128, ry=128,
+            l2=200, r2=0, hat=(0, 0))
+        no_change = controller_view.ControllerState(
+            buttons={"cross"}, lx=128, ly=128, rx=128, ry=128,
+            l2=0, r2=0, hat=(0, 0))
+        self.assertTrue(should_activate_tab(empty, with_button))
+        self.assertTrue(should_activate_tab(empty, other_hat))
+        self.assertTrue(should_activate_tab(empty, trigger))
+        self.assertFalse(should_activate_tab(with_button, no_change))
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@
 
 Name:           psx-connect
 Version:        0.1.0
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Conexion automatica y puente HID para mandos PS4 y Xbox
 
 License:        GPL-3.0-or-later
@@ -107,6 +107,10 @@ fi
 %{_mandir}/man1/psxconnect.1*
 
 %changelog
+* Thu Dec 10 2026 Keimer <keimer@localhost> - 0.1.0-7
+- Vista dibujado del mando Xbox redibujada.
+- Activacion automatica de la pestaña al tocar un boton, D-pad o trigger.
+- Rumble de mandos Xbox por force feedback (FF_RUMBLE).
 * Thu Dec 10 2026 Keimer <keimer@localhost> - 0.1.0-6
 - Normalizacion de ejes por AbsInfo (arregla sticks y drift en Xbox).
 - Dibujo del mando Xbox en la GUI.
