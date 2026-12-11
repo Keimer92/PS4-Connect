@@ -1,4 +1,4 @@
-"""Ventana principal de PS4 Connect (PySide6)."""
+"""Ventana principal de PSX Connect (PySide6)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPolygonF
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -31,11 +32,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import bluetooth, config, diagnostics, i18n, pads, service, theme
+from . import (bluetooth, config, diagnostics, i18n, pads, service, singleton,
+               theme, xbox)
 from .controller_view import (
     ControllerState,
     ControllerView,
     GamepadReader,
+    RumblePlayer,
     drift_offsets,
 )
 from .graphs import LineGraph
@@ -53,6 +56,9 @@ PRESETS = [
 ]
 
 DRIFT_THRESHOLD = 8.0
+
+# Nombre del socket local para activar la ventana ya abierta.
+ACTIVATION_SOCKET = "psx-connect-gui"
 
 # Presets de motores: (clave i18n, motor izquierdo, derecho, milisegundos).
 MOTOR_PRESETS = [
@@ -126,6 +132,14 @@ class FunctionWorker(QThread):
             result = exc
         if not self._cancelled:
             self.done.emit(result)
+
+
+def _app_icon() -> QIcon:
+    """Icono de la aplicacion (logo PSX) con respaldo del tema."""
+    icon = QIcon.fromTheme("psx-connect")
+    if icon.isNull():
+        icon = QIcon.fromTheme("input-gaming")
+    return icon
 
 
 def _swatch(color: str, size: int = 22) -> QLabel:
@@ -250,7 +264,7 @@ class BusyDialog(QDialog):
 
     def __init__(self, parent: QWidget | None, text: str) -> None:
         super().__init__(parent)
-        self.setWindowTitle("PS4 Connect")
+        self.setWindowTitle("PSX Connect")
         self.setModal(True)
         self.setMinimumWidth(360)
         self.setObjectName("sheet")
@@ -337,9 +351,14 @@ class ResultDialog(QDialog):
 class PadTab(QWidget):
     """Pestana de un mando: dibujo, metricas, drift y motores."""
 
-    def __init__(self, mac: str, parent=None):
+    def __init__(self, mac: str = "", device_path: str = "",
+                 layout: str = "ps4", title: str = "", parent=None):
         super().__init__(parent)
-        self.mac = mac
+        self.mac = mac.upper()
+        self.device_path = device_path
+        self.layout = layout
+        self.title = title
+        self.is_xbox = bool(device_path)
         self._state = ControllerState()
         self._drift_samples: list[ControllerState] = []
         self._drift_active = False
@@ -365,7 +384,7 @@ class PadTab(QWidget):
         hero, hero_layout = _card()
         head = QHBoxLayout()
         head.setSpacing(10)
-        title = QLabel(i18n.tr("pad_title"))
+        title = QLabel(self.title or i18n.tr("pad_title"))
         title.setObjectName("padTitle")
         head.addWidget(title)
         head.addStretch(1)
@@ -374,7 +393,7 @@ class PadTab(QWidget):
         head.addWidget(self.connection_label)
         hero_layout.addLayout(head)
 
-        self.view = ControllerView()
+        self.view = ControllerView(layout=self.layout)
         self.view.setMinimumHeight(300)
         hero_layout.addWidget(self.view, 1)
         layout.addWidget(hero, 3)
@@ -382,10 +401,13 @@ class PadTab(QWidget):
         layout.addLayout(self._metrics_row())
         layout.addLayout(self._bottom_row(), 2)
 
-        self.reader = GamepadReader(mac, self)
+        self.reader = GamepadReader(mac=self.mac, device_path=self.device_path,
+                                    layout=self.layout, parent=self)
         self.reader.state_changed.connect(self._on_state)
         self.reader.connection_changed.connect(self._on_connection)
         self.reader.start()
+        self.rumble = (RumblePlayer(self.device_path)
+                       if self.is_xbox else None)
 
     # -- construccion -----------------------------------------------------
     def _metrics_row(self) -> QHBoxLayout:
@@ -591,7 +613,7 @@ class PadTab(QWidget):
             self._update_battery()
 
     def _battery_tick(self) -> None:
-        if not self._connected:
+        if not self._connected or self.is_xbox:
             return
         data = pads.get_battery(self.mac)
         if data is not None:
@@ -640,8 +662,14 @@ class PadTab(QWidget):
         QTimer.singleShot(500, lambda: self._send_rumble(200, 200, 220))
 
     def _send_rumble(self, left: int, right: int, millis: int) -> None:
-        pads.send_command(self.mac, f"rumble {left} {right} {millis}")
-        self.motors_result.setText(i18n.tr("motors_sent"))
+        if self.rumble is not None:
+            ok = self.rumble.play(left, right, millis)
+            QTimer.singleShot(millis + 20, self.rumble.stop)
+            self.motors_result.setText(
+                i18n.tr("motors_sent") if ok else i18n.tr("motors_failed"))
+        else:
+            pads.send_command(self.mac, f"rumble {left} {right} {millis}")
+            self.motors_result.setText(i18n.tr("motors_sent"))
         self._motor_values = (float(left), float(right))
         self._motor_until = time.monotonic() + millis / 1000.0
         self.motor_graph.add_sample({"L": left, "R": right})
@@ -667,6 +695,8 @@ class PadTab(QWidget):
         self._motor_timer.stop()
         self.reader.stop()
         self.reader.wait(2000)
+        if self.rumble is not None:
+            self.rumble.close()
 
 
 class MainWindow(QMainWindow):
@@ -680,10 +710,12 @@ class MainWindow(QMainWindow):
         self.tray: QSystemTrayIcon | None = None
         self.tray_menu: QMenu | None = None
         self.pad_tabs: dict[str, PadTab] = {}
+        self._tab_order: dict[str, int] = {}
+        self._next_order = {"ps4": 1, "xbox": 1}
         self._placeholder: QLabel | None = None
 
-        self.setWindowTitle("PS4 Connect")
-        self.setWindowIcon(QIcon.fromTheme("input-gaming"))
+        self.setWindowTitle("PSX Connect")
+        self.setWindowIcon(_app_icon())
         self.resize(1280, 900)
         self._build_ui()
         self._setup_tray()
@@ -751,9 +783,18 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(14)
 
+        logo = QLabel()
+        logo.setObjectName("appLogo")
+        pixmap = _app_icon().pixmap(48, 48)
+        if not pixmap.isNull():
+            logo.setPixmap(pixmap)
+            logo.setFixedSize(48, 48)
+            logo.setScaledContents(True)
+            row.addWidget(logo)
+
         text = QVBoxLayout()
         text.setSpacing(2)
-        title = QLabel("PS4 Connect")
+        title = QLabel("PSX Connect")
         title.setObjectName("pageTitle")
         subtitle = QLabel(i18n.tr("app_subtitle"))
         subtitle.setObjectName("subtitle")
@@ -804,6 +845,7 @@ class MainWindow(QMainWindow):
         self.input_value = QLabel("-")
         self.userspace_value = QLabel("-")
         self.led_value = QLabel("-")
+        self.xbox_value = QLabel("-")
         self.led_swatch = _swatch("444444", 18)
 
         rows = [
@@ -812,6 +854,7 @@ class MainWindow(QMainWindow):
             (i18n.tr("status_input"), self.input_value),
             (i18n.tr("status_userspace"), self.userspace_value),
             (i18n.tr("status_led"), self._hbox(self.led_swatch, self.led_value)),
+            (i18n.tr("status_xbox"), self.xbox_value),
         ]
         for i, (label, widget) in enumerate(rows):
             key = QLabel(label)
@@ -896,10 +939,12 @@ class MainWindow(QMainWindow):
     # -- pestanas de mandos ------------------------------------------------
     def sync_tabs(self) -> None:
         current = pads.list_pads()
-        for mac in list(self.pad_tabs):
-            if mac in current:
+        xbox_devices = {f"xbox:{d.path}": d for d in xbox.event_devices()}
+        keys = set(current) | set(xbox_devices)
+        for key in list(self.pad_tabs):
+            if key in keys:
                 continue
-            tab = self.pad_tabs.pop(mac)
+            tab = self.pad_tabs.pop(key)
             tab.stop()
             index = self.tabs.indexOf(tab)
             if index >= 0:
@@ -908,8 +953,20 @@ class MainWindow(QMainWindow):
 
         for mac in sorted(current):
             if mac not in self.pad_tabs:
-                self.pad_tabs[mac] = PadTab(mac)
+                if mac not in self._tab_order:
+                    self._tab_order[mac] = self._next_order["ps4"]
+                    self._next_order["ps4"] += 1
+                self.pad_tabs[mac] = PadTab(mac=mac)
                 self.tabs.addTab(self.pad_tabs[mac], "")
+        for key in sorted(xbox_devices):
+            if key not in self.pad_tabs:
+                if key not in self._tab_order:
+                    self._tab_order[key] = self._next_order["xbox"]
+                    self._next_order["xbox"] += 1
+                device = xbox_devices[key]
+                self.pad_tabs[key] = PadTab(
+                    device_path=device.path, layout="xbox", title=device.name)
+                self.tabs.addTab(self.pad_tabs[key], "")
 
         if self.pad_tabs:
             if self._placeholder is not None:
@@ -918,29 +975,47 @@ class MainWindow(QMainWindow):
                     self.tabs.removeTab(index)
                 self._placeholder.deleteLater()
                 self._placeholder = None
-            for number, mac in enumerate(sorted(self.pad_tabs), start=1):
+            ps4_keys = sorted((k for k in self.pad_tabs
+                               if not k.startswith("xbox:")),
+                              key=lambda k: self._tab_order[k])
+            xbox_keys = sorted((k for k in self.pad_tabs
+                                if k.startswith("xbox:")),
+                               key=lambda k: self._tab_order[k])
+            for mac in ps4_keys:
                 tab = self.pad_tabs[mac]
                 index = self.tabs.indexOf(tab)
-                self.tabs.setTabText(index, i18n.tr("tab_pad", n=number))
+                self.tabs.setTabText(
+                    index, i18n.tr("tab_pad", n=self._tab_order[mac]))
                 self.tabs.setTabToolTip(index, mac)
+            for key in xbox_keys:
+                tab = self.pad_tabs[key]
+                index = self.tabs.indexOf(tab)
+                self.tabs.setTabText(
+                    index, i18n.tr("tab_xbox", n=self._tab_order[key]))
+                self.tabs.setTabToolTip(index, xbox_devices[key].label)
         elif self._placeholder is None:
             self._placeholder = QLabel(i18n.tr("tab_no_pad"))
             self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.tabs.addTab(self._placeholder, i18n.tr("tab_no_pad"))
 
-        self._update_header(current)
+        self._update_header(current, bool(xbox_devices))
         self._update_led_views()
 
-    def _update_header(self, current: dict[str, str]) -> None:
-        if current:
+    def _update_header(self, current: dict[str, str],
+                       xbox_present: bool = False) -> None:
+        connected = bool(current) or xbox_present
+        if connected:
             self.header_chip.setText(i18n.tr("status_connected_chip"))
-            mac = sorted(current)[0]
-            percent, status = pads.get_battery(mac) or (-1, "unknown")
-            self.header_battery.set_battery(percent, status)
+            if current:
+                mac = sorted(current)[0]
+                percent, status = pads.get_battery(mac) or (-1, "unknown")
+                self.header_battery.set_battery(percent, status)
+            else:
+                self.header_battery.set_battery(-1, "unknown")
         else:
             self.header_chip.setText(i18n.tr("status_disconnected_chip"))
             self.header_battery.set_battery(-1, "unknown")
-        _set_chip(self.header_chip, bool(current))
+        _set_chip(self.header_chip, connected)
 
     def teardown_tabs(self) -> None:
         for tab in self.pad_tabs.values():
@@ -959,7 +1034,7 @@ class MainWindow(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = None
             return
-        icon = QIcon.fromTheme("input-gaming")
+        icon = _app_icon()
         if icon.isNull():
             icon = self.style().standardIcon(
                 self.style().StandardPixmap.SP_ComputerIcon)
@@ -1026,6 +1101,18 @@ class MainWindow(QMainWindow):
         self.led_swatch.setStyleSheet(
             f"background: #{color}; border: 1px solid {theme.BORDER};"
             " border-radius: 5px;")
+        xbox_devices = xbox.detect()
+        if xbox_devices:
+            self.xbox_value.setText(
+                ", ".join(d.name for d in xbox_devices))
+            self.xbox_value.setToolTip(
+                "\n".join(d.label for d in xbox_devices))
+        elif xbox.xpad_loaded():
+            self.xbox_value.setText(i18n.tr("status_xbox_ready"))
+            self.xbox_value.setToolTip("")
+        else:
+            self.xbox_value.setText(i18n.tr("status_xbox_missing"))
+            self.xbox_value.setToolTip("")
         self.sync_tabs()
 
     def _led_qcolor(self) -> QColor | None:
@@ -1177,6 +1264,9 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, i18n.tr("led_invalid_title"), str(exc))
             return
+        # Aplicacion inmediata a todos los mandos (sin esperar al sondeo).
+        if len(saved) == 6 and saved.lower() != "auto":
+            pads.broadcast_command(f"led commit {saved}")
         self.statusBar().showMessage(i18n.tr("led_saved", value=saved))
         self.refresh()
 
@@ -1185,9 +1275,29 @@ class MainWindow(QMainWindow):
         initial = QColor("#444444")
         if len(current) == 6 and current.lower() != "auto":
             initial = QColor("#" + current)
-        color = QColorDialog.getColor(initial, self, i18n.tr("led_title"))
-        if color.isValid():
+        dialog = QColorDialog(initial, self)
+        dialog.setWindowTitle(i18n.tr("led_title"))
+        # Dialogo Qt (no nativo): permite vista previa mientras se mueve
+        # el cursor por la paleta y los selectores de tono/saturacion.
+        dialog.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog,
+                         True)
+        last = [0.0]
+
+        def preview(color: QColor) -> None:
+            now = time.monotonic()
+            if not color.isValid() or now - last[0] < 0.05:
+                return
+            last[0] = now
+            pads.broadcast_command(
+                f"led preview {color.name()[1:].upper()}")
+
+        dialog.currentColorChanged.connect(preview)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        color = dialog.selectedColor()
+        if accepted and color.isValid():
             self.set_led(color.name()[1:].upper())
+        else:
+            pads.broadcast_command("led restore")
 
     # -- cierre -----------------------------------------------------------
     def closeEvent(self, event) -> None:
@@ -1202,15 +1312,84 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
 
-def run(argv: list[str] | None = None) -> int:
+def run(argv: list[str] | None = None, start_hidden: bool = False) -> int:
     app = QApplication.instance() or QApplication(argv or sys.argv)
-    app.setApplicationName("PS4 Connect")
-    app.setApplicationDisplayName("PS4 Connect")
-    app.setDesktopFileName("ps4-connect")
-    app.setWindowIcon(QIcon.fromTheme("input-gaming"))
+    app.setApplicationName("PSX Connect")
+    app.setApplicationDisplayName("PSX Connect")
+    app.setDesktopFileName("psx-connect")
+    app.setWindowIcon(_app_icon())
     theme.apply(config.load().theme)
     app.setStyleSheet(theme.stylesheet())
     app.setQuitOnLastWindowClosed(False)
-    window = MainWindow()
-    window.showMaximized()
-    return app.exec()
+
+    lock = singleton.acquire(singleton.GUI)
+    if lock is None:
+        # Ya hay una ventana abierta: se le pide que se muestre y esta
+        # instancia termina sin tocar el estado ni la bandeja.
+        if not _notify_existing():
+            QMessageBox.information(
+                None, i18n.tr("already_running_title"),
+                i18n.tr("already_running_text"))
+        return 0
+
+    try:
+        window = MainWindow()
+        server = _activation_server(window)
+        # Con --tray no se abre la ventana: queda solo el icono de la
+        # bandeja. Si el escritorio no ofrece bandeja, se muestra igual.
+        if not (start_hidden and window.tray is not None):
+            window.showMaximized()
+        return app.exec()
+    finally:
+        if "server" in locals() and server is not None:
+            server.close()
+        lock.release()
+
+
+def _notify_existing() -> bool:
+    """Pide a la instancia abierta que muestre su ventana."""
+    socket = QLocalSocket()
+    for _ in range(10):
+        socket.connectToServer(ACTIVATION_SOCKET)
+        if socket.waitForConnected(100):
+            break
+        socket.abort()
+        time.sleep(0.05)
+    else:
+        return False
+    socket.write(b"show\n")
+    socket.flush()
+    socket.waitForBytesWritten(300)
+    socket.disconnectFromServer()
+    return True
+
+
+def _activation_server(window: MainWindow) -> QLocalServer | None:
+    """Escucha peticiones de nuevas instancias para traer la ventana al frente."""
+    server = QLocalServer(window)
+    if not server.listen(ACTIVATION_SOCKET):
+        # Socket huerfano de un cierre anormal: se limpia y se reintenta.
+        QLocalServer.removeServer(ACTIVATION_SOCKET)
+        if not server.listen(ACTIVATION_SOCKET):
+            return None
+    connections: list[QLocalSocket] = []
+
+    def handle(connection: QLocalSocket) -> None:
+        connection.readAll()
+        window.showMaximized()
+        window.raise_()
+        window.activateWindow()
+
+    def incoming() -> None:
+        while server.hasPendingConnections():
+            connection = server.nextPendingConnection()
+            if connection is None:
+                continue
+            connections.append(connection)
+            connection.readyRead.connect(lambda c=connection: handle(c))
+            connection.disconnected.connect(
+                lambda c=connection: connections.remove(c)
+                if c in connections else None)
+
+    server.newConnection.connect(incoming)
+    return server

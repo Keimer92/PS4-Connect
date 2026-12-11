@@ -1,4 +1,4 @@
-"""Configuracion de PS4 Connect (`led = RRGGBB`, `lang = es|en`)."""
+"""Configuracion de PSX Connect (`led = RRGGBB`, `lang = es|en`)."""
 
 from __future__ import annotations
 

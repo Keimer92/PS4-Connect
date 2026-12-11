@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ps4connect import paths, service
+from psxconnect import paths, service
 
 
 class UserspaceHidTests(unittest.TestCase):
@@ -46,6 +46,14 @@ class UnitTests(unittest.TestCase):
         self.assertIn("Icon=", content)
         self.assertIn("Terminal=false", content)
 
+    def test_autostart_content(self):
+        content = service.autostart_content()
+        self.assertIn("[Desktop Entry]", content)
+        self.assertIn("gui", content)
+        self.assertIn("--tray", content)
+        self.assertIn("Terminal=false", content)
+        self.assertIn("X-GNOME-Autostart-enabled=true", content)
+
 
 class MigrateTests(unittest.TestCase):
     def test_copies_legacy_config_once(self):
@@ -79,7 +87,7 @@ class MigrateTests(unittest.TestCase):
 
     def test_packaged_detection(self):
         with tempfile.TemporaryDirectory() as tmp:
-            unit = Path(tmp) / "ps4-connect.service"
+            unit = Path(tmp) / "psx-connect.service"
             with mock.patch.object(paths, "SYSTEM_UNIT_FILE", unit):
                 self.assertFalse(service.packaged())
                 unit.write_text("[Unit]\n")

@@ -7,7 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import bluetooth, paths
+from . import bluetooth, paths, xbox
 from .config import load as load_config
 from .inputdev import working_controller_mac
 from .service import (bridge_command, is_active, is_enabled,
@@ -84,6 +84,9 @@ def status_items() -> list[tuple[str, str, bool | None]]:
         ("uinput", "Accesible" if paths.UINPUT.exists() else "No disponible",
          paths.UINPUT.exists()),
         ("Color LED", load_config().led, None),
+        ("Soporte Xbox",
+         "xpad cargado" if xbox.xpad_loaded() else "xpad no cargado",
+         xbox.xpad_loaded()),
     ]
 
 
@@ -107,6 +110,12 @@ def diagnose_items() -> list[tuple[str, str, bool | None]]:
          "Correcto" if userspacehid_ok() else "NO configurado",
          userspacehid_ok()),
         ("uinput", "Accesible" if uinput_ok else "Sin permiso", uinput_ok),
+        ("Soporte Xbox",
+         "xpad cargado" if xbox.xpad_loaded() else "xpad no cargado",
+         xbox.xpad_loaded()),
+        ("Precarga xpad",
+         "Configurada" if xbox.preload_configured() else "No configurada",
+         xbox.preload_configured()),
         ("Registro", str(paths.LOG_FILE), None),
     ]
 
@@ -123,6 +132,8 @@ def status_text() -> str:
         f"Puente: {bridge_command()}",
         f"UserspaceHID: {'false (correcto)' if userspacehid_ok() else 'no configurado (necesario)'}",
         f"Color LED: {led}",
+        f"Soporte Xbox: {'xpad cargado' if xbox.xpad_loaded() else 'xpad no cargado'}"
+        f" · precarga {'configurada' if xbox.preload_configured() else 'no configurada'}",
         f"Config:    {paths.CONFIG_FILE}",
         "",
     ]
@@ -166,6 +177,19 @@ def diagnose_report() -> str:
         _run(["bluetoothctl", "devices"]).rstrip(),
         "",
     ]
+    xbox_devices = xbox.detect()
+    out += [
+        "SOPORTE XBOX (originales y clones)",
+        "---------------------------------",
+        f"xpad: {'cargado' if xbox.xpad_loaded() else 'NO cargado'}",
+        f"Precarga al arrancar: "
+        f"{'configurada' if xbox.preload_configured() else 'NO configurada'}",
+    ]
+    if xbox_devices:
+        out += [f"  - {d.label}" for d in xbox_devices]
+    else:
+        out.append("  (ningun mando Xbox detectado)")
+    out.append("")
     if mac:
         out += [f"MANDO DETECTADO: {mac}", "----------------------",
                 bluetooth.info(mac).rstrip(), ""]
@@ -201,7 +225,7 @@ def diagnose_report() -> str:
         "CONCLUSION",
         "----------",
         "El firmware del clon abre el canal HID antes de que el enlace este",
-        "cifrado; el kernel lo rechaza y el clon no reintenta. PS4 Connect abre",
+        "cifrado; el kernel lo rechaza y el clon no reintenta. PSX Connect abre",
         "los canales desde el PC tras el cifrado y traduce los informes a un",
         "gamepad virtual. UserspaceHID=false evita que bluetoothd compita.",
     ]

@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-from ps4connect import i18n
+from psxconnect import i18n
 
 
 class TranslationTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class TranslationTests(unittest.TestCase):
             self.assertEqual(i18n.detect_from_env(), "es")
 
     def test_init_and_set_language(self):
-        with mock.patch("ps4connect.config.set_lang") as set_lang:
+        with mock.patch("psxconnect.config.set_lang") as set_lang:
             self.assertEqual(i18n.init("en"), "en")
             self.assertEqual(i18n.tr("actions_title"), "Actions")
             i18n.set_language("es")

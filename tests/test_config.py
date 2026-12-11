@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ps4connect import config
+from psxconnect import config
 
 
 class LedTests(unittest.TestCase):

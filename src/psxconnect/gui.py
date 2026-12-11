@@ -10,11 +10,11 @@ def available() -> bool:
     return importlib.util.find_spec("PySide6") is not None
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, start_hidden: bool = False) -> int:
     if not available():
         print("La GUI requiere PySide6 (paquete python3-pyside6).\n"
-              "Tambien puedes usar: ps4connect menu", file=sys.stderr)
+              "Tambien puedes usar: psxconnect menu", file=sys.stderr)
         return 1
     from .gui_qt import run
 
-    return run(argv)
+    return run(argv, start_hidden=start_hidden)

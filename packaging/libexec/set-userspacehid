@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Ajusta UserspaceHID en BlueZ. Lo ejecuta polkit como root.
-#   apply  -> UserspaceHID=false (lo necesita el puente)
+# Ajusta UserspaceHID en BlueZ y precarga xpad. Lo ejecuta polkit como root.
+#   apply  -> UserspaceHID=false + xpad en modules-load.d
 #   revert -> UserspaceHID=true  (comportamiento por defecto de BlueZ)
 set -euo pipefail
 
 mode="${1:-apply}"
 conf=/etc/bluetooth/input.conf
+mods=/etc/modules-load.d/psx-connect.conf
 
 [ -f "$conf" ] || { echo "No existe $conf" >&2; exit 1; }
 
@@ -26,6 +27,14 @@ elif grep -q '^\[General\]' "$conf"; then
 	sed -i "/^\[General\]/a UserspaceHID=$value" "$conf"
 else
 	printf '\n[General]\nUserspaceHID=%s\n' "$value" >>"$conf"
+fi
+
+if [ "$mode" = apply ]; then
+	# Precarga xpad: evita que los clones Xbox se reenumeren como PS.
+	mkdir -p "$(dirname "$mods")"
+	touch "$mods"
+	grep -qx 'xpad' "$mods" || echo xpad >>"$mods"
+	modprobe xpad 2>/dev/null || true
 fi
 
 systemctl restart bluetooth

@@ -1,25 +1,62 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
-    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2b2f3a"/>
-      <stop offset="1" stop-color="#14161c"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1d26"/>
+      <stop offset="1" stop-color="#0b0d12"/>
     </linearGradient>
-    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#00b7ff"/>
-      <stop offset="1" stop-color="#0057ff"/>
+    <linearGradient id="ps" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f7bff"/>
+      <stop offset="1" stop-color="#003791"/>
     </linearGradient>
+    <linearGradient id="xb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4be06a"/>
+      <stop offset="1" stop-color="#0b7a24"/>
+    </linearGradient>
+    <radialGradient id="sphere" cx="0.35" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#8ff2a2"/>
+      <stop offset="0.55" stop-color="#2fbf4c"/>
+      <stop offset="1" stop-color="#0a6a1f"/>
+    </radialGradient>
+    <clipPath id="disc">
+      <circle cx="128" cy="128" r="92"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="#0d0f14"/>
-  <path d="M76 78h104c26 0 42 18 46 44l8 52c3 22-16 34-33 22l-26-19h-94l-26 19c-17 12-36 0-33-22l8-52c4-26 20-44 46-44z" fill="url(#body)" stroke="#3a4150" stroke-width="3"/>
-  <rect x="92" y="66" width="72" height="12" rx="6" fill="url(#bar)"/>
-  <g fill="#c9d1e0">
-    <rect x="66" y="116" width="34" height="12" rx="4"/>
-    <rect x="77" y="105" width="12" height="34" rx="4"/>
+
+  <rect x="6" y="6" width="244" height="244" rx="56" fill="url(#bg)"/>
+
+  <g clip-path="url(#disc)" filter="url(#soft)">
+    <rect x="34" y="34" width="94" height="188" fill="url(#ps)"/>
+    <rect x="128" y="34" width="94" height="188" fill="url(#xb)"/>
   </g>
-  <circle cx="176" cy="112" r="9" fill="#00b7ff"/>
-  <circle cx="196" cy="130" r="9" fill="#ff4d6d"/>
-  <circle cx="176" cy="148" r="9" fill="#4dff88"/>
-  <circle cx="156" cy="130" r="9" fill="#ffd24d"/>
-  <rect x="106" y="150" width="44" height="8" rx="4" fill="#39404f"/>
+
+  <!-- PlayStation: triangulo, cuadrado, circulo, cruz -->
+  <g fill="none" stroke="#ffffff" stroke-width="7"
+     stroke-linejoin="round" stroke-linecap="round">
+    <path d="M81 84 L96 108 L66 108 Z"/>
+    <rect x="56" y="120" width="22" height="22" rx="3"/>
+    <circle cx="101" cy="131" r="12"/>
+    <path d="M70 150 L92 172 M92 150 L70 172"/>
+  </g>
+
+  <!-- Xbox: esfera con la X -->
+  <circle cx="176" cy="128" r="44" fill="url(#sphere)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round">
+    <path d="M156 104 C 168 118, 184 140, 197 156"/>
+    <path d="M197 104 C 185 118, 169 140, 156 156"/>
+  </g>
+
+  <!-- Separacion entre las dos mitades -->
+  <line x1="128" y1="42" x2="128" y2="214" stroke="#ffffff"
+        stroke-opacity="0.55" stroke-width="3"/>
+
+  <circle cx="128" cy="128" r="92" fill="none" stroke="#e8ecf5"
+          stroke-opacity="0.85" stroke-width="4"/>
 </svg>

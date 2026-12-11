@@ -1,4 +1,4 @@
-"""Interfaz de linea de comandos de PS4 Connect."""
+"""Interfaz de linea de comandos de PSX Connect."""
 
 from __future__ import annotations
 
@@ -76,11 +76,31 @@ def cmd_diagnose(_args) -> int:
     return 0
 
 
+def cmd_xbox(_args) -> int:
+    from . import xbox
+
+    devices = xbox.detect()
+    print("SOPORTE XBOX")
+    print("============")
+    print(f"xpad: {'cargado' if xbox.xpad_loaded() else 'no cargado'}")
+    print("Precarga al arrancar: "
+          f"{'configurada' if xbox.preload_configured() else 'no configurada'}")
+    if devices:
+        for device in devices:
+            print(f"  - {device.label}")
+    else:
+        print("  (ningun mando Xbox detectado)")
+    return 0
+
+
 def cmd_test(args) -> int:
     if service.is_active():
         return _test_passive(args.seconds)
     rc = bridge.run(test_seconds=args.seconds)
-    if rc == 0:
+    if rc == 3:
+        print("Ya hay otra instancia del puente en ejecucion. "
+              "El mando lo gestiona el servicio activo.", file=sys.stderr)
+    elif rc == 0:
         mac = working_controller_mac()
         print(f"Mando conectado y operativo{f': {mac}' if mac else ''}.")
     else:
@@ -183,13 +203,14 @@ def cmd_daemon(args) -> int:
     return bridge.run_daemon(mac=args.mac)
 
 
-def cmd_gui(_args) -> int:
-    return gui.main()
+def cmd_gui(args) -> int:
+    start_hidden = bool(getattr(args, "tray", False))
+    return gui.main(start_hidden=start_hidden)
 
 
 def cmd_menu(_args) -> int:
     while True:
-        print("\n=== PS4 Connect ===")
+        print("\n=== PSX Connect ===")
         print("  1) Probar conexion ahora")
         print("  2) Emparejar de nuevo (Share+PS)")
         print("  3) Color de la luz LED")
@@ -226,18 +247,22 @@ def _ask(prompt: str, default: bool = False) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="ps4connect",
+        prog="psxconnect",
         description="Conexion automatica del mando PS4/clon en Linux.")
     parser.add_argument("--version", action="version",
-                        version=f"PS4 Connect {__version__}")
+                        version=f"PSX Connect {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("gui", help="interfaz grafica (Qt)")
+    gui_parser = sub.add_parser("gui", help="interfaz grafica (Qt)")
+    gui_parser.add_argument(
+        "--tray", "--minimized", dest="tray", action="store_true",
+        help="arranca minimizado en el area de notificaciones")
     sub.add_parser("menu", help="menu interactivo de texto")
     sub.add_parser("install", help="instala y activa el servicio")
     sub.add_parser("uninstall", help="detiene y elimina el servicio")
     sub.add_parser("status", help="estado del servicio y del mando")
     sub.add_parser("diagnose", help="informe de diagnostico")
+    sub.add_parser("xbox", help="estado del soporte Xbox (xpad y mandos)")
     sub.add_parser("pair", help="re-empareja (mando en modo Share+PS)")
 
     test = sub.add_parser("test", help="prueba la conexion ahora")
@@ -259,6 +284,7 @@ COMMANDS = {
     "uninstall": cmd_uninstall,
     "status": cmd_status,
     "diagnose": cmd_diagnose,
+    "xbox": cmd_xbox,
     "pair": cmd_pair,
     "test": cmd_test,
     "led": cmd_led,

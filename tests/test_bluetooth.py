@@ -1,6 +1,6 @@
 import unittest
 
-from ps4connect import bluetooth
+from psxconnect import bluetooth
 
 
 class DeviceParsingTests(unittest.TestCase):
@@ -21,6 +21,20 @@ class DeviceParsingTests(unittest.TestCase):
         self.assertTrue(bluetooth.is_controller_name("Sony Interactive"))
         self.assertFalse(bluetooth.is_controller_name("Xbox Wireless Controller"))
         self.assertFalse(bluetooth.is_controller_name("BT SPEAKER"))
+
+    def test_ps4_device_gate(self):
+        sony = "usb:v054Cp09CCd0100"
+        xbox = "usb:v045Ep0B13d0903"
+        self.assertTrue(bluetooth.is_ps4_device("Wireless Controller", sony))
+        self.assertFalse(bluetooth.is_ps4_device("Wireless Controller", xbox))
+        # Los clones que se anuncian como DualShock se aceptan por nombre.
+        self.assertTrue(bluetooth.is_ps4_device("DualShock 4", xbox))
+        # Sin modalias se mantiene el comportamiento anterior.
+        self.assertTrue(bluetooth.is_ps4_device("Wireless Controller"))
+        self.assertFalse(bluetooth.is_ps4_device("Xbox Wireless Controller",
+                                                 sony))
+        self.assertFalse(bluetooth.is_ps4_device("Xbox Wireless Controller",
+                                                 xbox))
 
     def test_parse_empty(self):
         self.assertEqual(bluetooth.parse_devices(""), [])

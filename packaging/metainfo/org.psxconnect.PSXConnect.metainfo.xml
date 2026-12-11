@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>org.ps4connect.PS4Connect</id>
-  <name>PS4 Connect</name>
-  <summary>Conexion automatica del mando PS4 o clon en Linux</summary>
+  <id>org.psxconnect.PSXConnect</id>
+  <name>PSX Connect</name>
+  <summary>Conexion automatica de mandos PS4 y Xbox en Linux</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
     <p>
-      PS4 Connect mantiene conectado un mando PS4 o un clon de DualShock 4 y
+      PSX Connect mantiene conectado un mando PS4 o un clon de DualShock 4 y
       lo expone como gamepad virtual en Linux.
     </p>
     <p>
@@ -19,13 +19,14 @@
     <ul>
       <li>Reconexion automatica al encender el mando con PS.</li>
       <li>Emparejamiento persistente para clones de DualShock 4.</li>
+      <li>Soporte de mandos Xbox originales y clones (precarga de xpad).</li>
       <li>Configuracion del color de la luz LED.</li>
       <li>Servicio de usuario, sin necesidad de root en el dia a dia.</li>
     </ul>
   </description>
-  <launchable type="desktop-id">ps4-connect.desktop</launchable>
-  <url type="homepage">https://github.com/keimer/ps4-connect</url>
-  <developer id="org.ps4connect">
+  <launchable type="desktop-id">psx-connect.desktop</launchable>
+  <url type="homepage">https://github.com/keimer/psx-connect</url>
+  <developer id="org.psxconnect">
     <name>Keimer</name>
   </developer>
   <content_rating type="oars-1.1"/>

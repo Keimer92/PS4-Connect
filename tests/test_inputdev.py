@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ps4connect import inputdev
+from psxconnect import inputdev
 
 MAC = "DB:12:A7:9D:F8:1F"
 
@@ -39,6 +39,24 @@ class InputPresenceTests(unittest.TestCase):
             root.mkdir(parents=True)
             make_input(root, "Microsoft X-Box 360 pad")
             self.assertFalse(inputdev.ps4_input_present(MAC, root))
+
+    def test_kernel_xbox_pad_with_mac_is_operational(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "bluetooth" / "hci0"
+            root.mkdir(parents=True)
+            make_input(root, "Microsoft X-Box 360 pad", MAC)
+            # Aunque el nombre no sea de PS4, el kernel ya creo su entrada:
+            # el puente no debe abrir los canales HID.
+            self.assertTrue(inputdev.ps4_input_present(
+                MAC, root, bluetooth_only=True))
+
+    def test_usb_xbox_pad_with_mac_ignored_for_bluetooth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "usb1"
+            root.mkdir(parents=True)
+            make_input(root, "Microsoft X-Box 360 pad", MAC)
+            self.assertFalse(inputdev.ps4_input_present(
+                MAC, root, bluetooth_only=True))
 
     def test_usb_controller_ignored_when_bluetooth_only(self):
         with tempfile.TemporaryDirectory() as tmp:

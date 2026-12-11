@@ -9,7 +9,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-name=ps4-connect
+name=psx-connect
 
 install_after=0
 clean=0
@@ -38,7 +38,7 @@ PY
 topdir="${TOPDIR:-$root/rpmbuild}"
 if [ "$clean" = 1 ]; then
 	rm -rf "$topdir"
-	rm -rf "${TMPDIR:-/tmp}/ps4-connect-rpmbuild"
+	rm -rf "${TMPDIR:-/tmp}/psx-connect-rpmbuild"
 fi
 mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 
@@ -48,7 +48,7 @@ builddir="$topdir/BUILD"
 buildrootdir="$topdir/BUILDROOT"
 case "$root" in
 	*" "*)
-		workdir="${TMPDIR:-/tmp}/ps4-connect-rpmbuild"
+		workdir="${TMPDIR:-/tmp}/psx-connect-rpmbuild"
 		mkdir -p "$workdir"/{BUILD,BUILDROOT}
 		builddir="$workdir/BUILD"
 		buildrootdir="$workdir/BUILDROOT"

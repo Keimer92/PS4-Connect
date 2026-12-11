@@ -8,7 +8,8 @@ import signal
 import threading
 import time
 
-from . import bluetooth, config, gamepad, hid, inputdev, pads, paths
+from . import (bluetooth, config, gamepad, hid, inputdev, pads, paths,
+               singleton)
 from .pairing import attempt_once
 
 _running = True
@@ -50,6 +51,16 @@ def _pad_path(ui) -> str:
     return path
 
 
+def _parse_rgb(text: str) -> tuple[int, int, int] | None:
+    value = text.strip().lstrip("#")
+    if len(value) != 6:
+        return None
+    try:
+        return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+    except ValueError:
+        return None
+
+
 def bridge_session(mac: str, max_seconds: int = 0, stop_after: int = 0,
                    stop_event: threading.Event | None = None) -> int:
     """Mantiene una sesion HID. Devuelve el numero de informes recibidos.
@@ -74,6 +85,8 @@ def bridge_session(mac: str, max_seconds: int = 0, stop_after: int = 0,
         led = config.load().rgb()
         led_mtime = _config_mtime()
         led_sent = False
+        preview_active = False
+        preview_backup: tuple[int, int, int] | None = None
         intr.settimeout(1.0)
         reports = 0
         last_battery: tuple[int, str] | None = None
@@ -91,7 +104,7 @@ def bridge_session(mac: str, max_seconds: int = 0, stop_after: int = 0,
                 if not bluetooth.is_connected(mac):
                     log(f"{mac}: mando desconectado")
                     break
-            if now - last_led_check > 2:
+            if now - last_led_check > 0.5:
                 last_led_check = now
                 mtime = _config_mtime()
                 if mtime != led_mtime:
@@ -105,13 +118,40 @@ def bridge_session(mac: str, max_seconds: int = 0, stop_after: int = 0,
                                 log("LED actualizado: #%02X%02X%02X" % led)
                         except OSError as exc:
                             log(f"no se pudo actualizar el LED: {exc}")
-            # Ordenes de la GUI (por ejemplo, probar los motores).
+            # Ordenes de la GUI: rumble y vista previa del LED.
             if now >= next_command:
-                next_command = now + 0.25
+                next_command = now + 0.1
                 command = pads.take_command(mac)
                 if command:
                     parts = command.split()
-                    if len(parts) >= 4 and parts[0] == "rumble":
+                    if len(parts) >= 2 and parts[0] == "led":
+                        action = parts[1].lower()
+                        if action == "restore":
+                            if preview_active:
+                                preview_active = False
+                                led = preview_backup
+                                try:
+                                    if led:
+                                        hid.send_led(ctl, led)
+                                except OSError as exc:
+                                    log(f"no se pudo restaurar el LED: {exc}")
+                        elif action in ("preview", "commit") and len(parts) >= 3:
+                            rgb = _parse_rgb(parts[2])
+                            if rgb is None:
+                                log(f"orden de LED no valida: {command}")
+                            else:
+                                if action == "preview":
+                                    if not preview_active:
+                                        preview_backup = led
+                                        preview_active = True
+                                else:
+                                    preview_active = False
+                                led = rgb
+                                try:
+                                    hid.send_led(ctl, rgb)
+                                except OSError as exc:
+                                    log(f"no se pudo aplicar el LED: {exc}")
+                    elif len(parts) >= 4 and parts[0] == "rumble":
                         try:
                             left, right, millis = (int(parts[1]),
                                                    int(parts[2]),
@@ -189,7 +229,26 @@ def bridge_session(mac: str, max_seconds: int = 0, stop_after: int = 0,
 
 
 def run(mac: str = "", once: bool = False, test_seconds: int = 0) -> int:
-    """Bucle de puente (servicio o prueba). Devuelve el codigo de salida."""
+    """Bucle de puente (servicio o prueba). Devuelve el codigo de salida.
+
+    Solo puede haber un proceso usando los canales HID: si el servicio (o
+    otro daemon manual) ya esta activo, esta instancia se cancela.
+    """
+    lock = singleton.acquire(singleton.BRIDGE)
+    if lock is None:
+        pid = singleton.owner_pid(singleton.BRIDGE)
+        log("ya hay otro puente en ejecucion"
+            + (f" (pid {pid})" if pid else "")
+            + "; se cancela esta instancia")
+        return 3
+    try:
+        return _run_loop(mac, once, test_seconds)
+    finally:
+        lock.release()
+
+
+def _run_loop(mac: str = "", once: bool = False,
+              test_seconds: int = 0) -> int:
     reset_running()
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -276,6 +335,20 @@ class _ControllerWorker(threading.Thread):
 
 def run_daemon(mac: str = "", scan_interval: int = 300) -> int:
     """Bucle del servicio: un puente por mando conectado."""
+    lock = singleton.acquire(singleton.BRIDGE)
+    if lock is None:
+        pid = singleton.owner_pid(singleton.BRIDGE)
+        log("ya hay otro puente en ejecucion"
+            + (f" (pid {pid})" if pid else "")
+            + "; el servicio no arranca una segunda copia")
+        return 3
+    try:
+        return _daemon_loop(mac, scan_interval)
+    finally:
+        lock.release()
+
+
+def _daemon_loop(mac: str = "", scan_interval: int = 300) -> int:
     reset_running()
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)

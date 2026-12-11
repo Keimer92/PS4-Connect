@@ -36,7 +36,7 @@ def commit_pairing(mac: str) -> bool:
     reports = 0
     paired = False
     with tempfile.NamedTemporaryFile(mode="w+", suffix=".log",
-                                     prefix="ps4connect-pair-") as tmp:
+                                     prefix="psxconnect-pair-") as tmp:
         proc = subprocess.Popen(
             ["bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "30",
              "pair", mac],

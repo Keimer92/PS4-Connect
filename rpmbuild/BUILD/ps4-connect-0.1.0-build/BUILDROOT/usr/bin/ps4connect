@@ -1,3 +1,0 @@
-#!/usr/bin/python3
-from ps4connect.cli import main
-raise SystemExit(main())

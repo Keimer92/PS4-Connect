@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Compilar e instalar PS4 Connect (RPM)
+Name=Compilar e instalar PSX Connect (RPM)
 Comment=Compila el RPM y lo instala, mostrando el progreso
 Exec=/usr/bin/python3 "/run/media/keimer/6CB24F77B24F4534/Mis Proyectos/PS4 Connect/build-rpm-gui.py"
 Path=/run/media/keimer/6CB24F77B24F4534/Mis Proyectos/PS4 Connect

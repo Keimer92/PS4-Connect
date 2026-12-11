@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PSX Connect
+Comment=Conexion automatica de mandos PS4 y Xbox
+Exec=psxconnect gui --tray
+Icon=psx-connect
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel

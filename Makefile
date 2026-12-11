@@ -10,7 +10,7 @@ dev-install:
 	python3 -m pip install --user -e .
 
 run:
-	PYTHONPATH=src python3 -m ps4connect
+	PYTHONPATH=src python3 -m psxconnect
 
 lint:
 	PYTHONPATH=src python3 -m compileall -q src tests

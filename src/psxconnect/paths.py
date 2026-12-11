@@ -5,13 +5,17 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-APP_NAME = "PS4 Connect"
-APP_ID = "ps4-connect"
+APP_NAME = "PSX Connect"
+APP_ID = "psx-connect"
 SERVICE = f"{APP_ID}.service"
 
 # Instalacion anterior (script bash). Se migra al instalar.
 LEGACY_APP_ID = "ps4-autoconnect"
 LEGACY_SERVICE = f"{LEGACY_APP_ID}.service"
+
+# Version anterior del mismo proyecto, con otro nombre. Se conserva la
+# configuracion (LED, idioma, tema) al instalar la nueva.
+PREVIOUS_APP_ID = "ps4-connect"
 
 
 def _xdg(var: str, default: Path) -> Path:
@@ -38,15 +42,24 @@ UNIT_FILE = UNIT_DIR / SERVICE
 
 # Unidad y helper instalados por el paquete RPM.
 SYSTEM_UNIT_FILE = Path("/usr/lib/systemd/user") / SERVICE
-POLKIT_HELPER = Path("/usr/libexec/ps4-connect/set-userspacehid")
+POLKIT_HELPER = Path("/usr/libexec/psx-connect/set-userspacehid")
 
 APPS_DIR = DATA_HOME / "applications"
 DESKTOP_FILE = APPS_DIR / f"{APP_ID}.desktop"
+
+# Autoarranque de la GUI en la bandeja al iniciar sesion.
+AUTOSTART_DIR = CONFIG_HOME / "autostart"
+AUTOSTART_FILE = AUTOSTART_DIR / f"{APP_ID}.desktop"
 
 LEGACY_UNIT_FILE = UNIT_DIR / LEGACY_SERVICE
 LEGACY_BIN = BIN_DIR / LEGACY_APP_ID
 LEGACY_BRIDGE_BIN = BIN_DIR / "ps4-hid-bridge"
 LEGACY_DESKTOP_FILE = APPS_DIR / f"{LEGACY_APP_ID}.desktop"
+
+# Datos de la version anterior ("PS4 Connect") que se migran al instalar.
+PREVIOUS_CONFIG_DIR = CONFIG_HOME / PREVIOUS_APP_ID
+PREVIOUS_CONFIG_FILE = PREVIOUS_CONFIG_DIR / "config"
+PREVIOUS_STATE_DIR = STATE_HOME / PREVIOUS_APP_ID
 
 BLUETOOTH_INPUT_CONF = Path("/etc/bluetooth/input.conf")
 UINPUT = Path("/dev/uinput")

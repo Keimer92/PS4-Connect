@@ -1,7 +1,7 @@
 import unittest
 from unittest import mock
 
-from ps4connect import pairing
+from psxconnect import pairing
 
 MAC = "DB:12:A7:9D:F8:1F"
 

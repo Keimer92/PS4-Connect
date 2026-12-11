@@ -40,10 +40,18 @@ def ps4_input_present(mac: str = "", root: Path = SYSFS_INPUT,
         name = _read(dev / "name")
         if not name:
             continue
-        if CONTROLLER_RE.search(name):
-            if bluetooth_only and "/usb" in _real_path(dev):
+        path = _real_path(dev)
+        uniq = _read(dev / "uniq")
+        # Cualquier entrada del kernel con la MAC del mando ya es operativa,
+        # aunque el driver la nombre como Xbox (los clones usan nombres
+        # distintos de "Wireless Controller").
+        if mac and uniq and uniq.upper() == mac.upper():
+            if bluetooth_only and "/usb" in path:
                 continue
-            uniq = _read(dev / "uniq")
+            return True
+        if CONTROLLER_RE.search(name):
+            if bluetooth_only and "/usb" in path:
+                continue
             # Sin MAC concreta, cualquier mando vale. El gamepad del kernel
             # tiene uniq; el virtual del puente no.
             if not mac or not uniq or uniq.upper() == mac.upper():
@@ -51,7 +59,7 @@ def ps4_input_present(mac: str = "", root: Path = SYSFS_INPUT,
         # Gamepad virtual del puente (uinput): perfil xpad. Un mando Xbox
         # real no cuelga de /sys/devices/virtual/input.
         if name == VIRTUAL_PAD_NAME:
-            if "/virtual/input/" in _real_path(dev):
+            if "/virtual/input/" in path:
                 return True
     return False
 

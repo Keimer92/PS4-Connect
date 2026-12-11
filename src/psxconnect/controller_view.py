@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import select
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -26,6 +27,16 @@ VIRTUAL_PAD_NAME = "Microsoft X-Box 360 pad"
 VIRTUAL_PAD_PHYS = "py-evdev-uinput"
 
 AXIS_NAMES = ("lx", "ly", "rx", "ry")
+
+
+def _abs_ranges(device) -> dict[int, tuple[int, int]]:
+    """Minimo y maximo real de cada eje del dispositivo."""
+    try:
+        from evdev import ecodes as e
+        caps = device.capabilities(absinfo=True).get(e.EV_ABS, [])
+        return {code: (info.min, info.max) for code, info in caps}
+    except (OSError, AttributeError, ValueError):
+        return {}
 
 
 @dataclass
@@ -78,10 +89,25 @@ def _maps():
 
 
 def apply_event(state: ControllerState, ev_type: int, code: int,
-                value: int) -> bool:
-    """Actualiza el estado con un evento evdev. Devuelve True si cambio."""
+                value: int, layout: str = "ps4",
+                ranges: dict[int, tuple[int, int]] | None = None) -> bool:
+    """Actualiza el estado con un evento evdev. Devuelve True si cambio.
+
+    `ranges` trae el minimo y maximo real de cada eje (evdev AbsInfo). Los
+    mandos Xbox usan -32768..32767 en los sticks, asi que se normaliza todo
+    a 0..255 para que la vista, el drift y las metricas sean comunes.
+    """
     from evdev import ecodes as e
     buttons, axes, hats = _maps()
+    if layout == "xbox":
+        # En Xbox: sur=A, este=B, norte=Y, oeste=X. La vista es la del DS4,
+        # asi que se mapea por posicion (sur=cruz, este=circulo, norte=
+        # triangulo, oeste=cuadrado).
+        buttons = dict(buttons)
+        buttons.pop(e.BTN_NORTH, None)
+        buttons.pop(e.BTN_WEST, None)
+        buttons[e.BTN_NORTH] = "triangle"
+        buttons[e.BTN_WEST] = "square"
     if ev_type == e.EV_KEY:
         name = buttons.get(code)
         if name is None:
@@ -95,6 +121,11 @@ def apply_event(state: ControllerState, ev_type: int, code: int,
     if ev_type == e.EV_ABS:
         if code in axes:
             name = axes[code]
+            if ranges and code in ranges:
+                low, high = ranges[code]
+                if high > low:
+                    value = round((value - low) * 255 / (high - low))
+                    value = max(0, min(255, value))
             if getattr(state, name) == value:
                 return False
             setattr(state, name, value)
@@ -120,9 +151,13 @@ class GamepadReader(QThread):
     state_changed = Signal(object)
     connection_changed = Signal(bool)
 
-    def __init__(self, mac: str = "", parent=None):
+    def __init__(self, mac: str = "", device_path: str = "",
+                 layout: str = "ps4", parent=None):
         super().__init__(parent)
         self.mac = mac.upper()
+        self.device_path = device_path
+        self.layout = layout
+        self._ranges: dict[int, tuple[int, int]] = {}
         self._running = True
 
     def stop(self) -> None:
@@ -133,23 +168,34 @@ class GamepadReader(QThread):
             from evdev import InputDevice, list_devices
         except ImportError:
             return None
-        if self.mac:
+        device = None
+        if self.device_path:
+            try:
+                device = InputDevice(self.device_path)
+            except OSError:
+                return None
+        elif self.mac:
             path = pads.list_pads().get(self.mac)
             if not path:
                 return None
             try:
-                return InputDevice(path)
-            except OSError:
-                return None
-        for path in list_devices():
-            try:
                 device = InputDevice(path)
             except OSError:
-                continue
-            if device.name == VIRTUAL_PAD_NAME and device.phys == VIRTUAL_PAD_PHYS:
-                return device
-            device.close()
-        return None
+                return None
+        else:
+            for path in list_devices():
+                try:
+                    candidate = InputDevice(path)
+                except OSError:
+                    continue
+                if (candidate.name == VIRTUAL_PAD_NAME
+                        and candidate.phys == VIRTUAL_PAD_PHYS):
+                    device = candidate
+                    break
+                candidate.close()
+        if device is not None:
+            self._ranges = _abs_ranges(device)
+        return device
 
     def run(self) -> None:  # pragma: no cover - requiere hardware
         state = ControllerState()
@@ -167,7 +213,8 @@ class GamepadReader(QThread):
                         continue
                     for event in device.read():
                         if apply_event(state, event.type, event.code,
-                                       event.value):
+                                       event.value, self.layout,
+                                       self._ranges):
                             self.state_changed.emit(state.snapshot())
             except OSError:
                 pass
@@ -175,6 +222,68 @@ class GamepadReader(QThread):
                 device.close()
             self.connection_changed.emit(False)
             time.sleep(1)
+
+
+class RumblePlayer:
+    """Vibracion de un mando real (Xbox) por force feedback de evdev."""
+
+    def __init__(self, device_path: str):
+        self.device_path = device_path
+        self._device = None
+        self._effect = None
+        self._lock = threading.Lock()
+
+    def _open(self):
+        from evdev import InputDevice
+        if self._device is None:
+            self._device = InputDevice(self.device_path)
+        return self._device
+
+    def play(self, left: int, right: int, millis: int = 1000) -> bool:
+        """Reproduce un pulso; izquierda = motor fuerte, derecha = debil."""
+        from evdev import ecodes as e, ff
+        with self._lock:
+            try:
+                device = self._open()
+                self._stop_locked()
+                scale = lambda value: min(0xFFFF, max(0, int(value)) * 257)
+                effect = ff.Effect(
+                    e.EV_FF, 0, -1,
+                    ff.Trigger(0, 0),
+                    ff.Replay(max(1, int(millis)), 0),
+                    ff.EffectType(ff_rumble_effect=ff.Rumble(
+                        scale(left), scale(right))),
+                )
+                effect_id = device.upload_effect(effect)
+                device.write(e.EV_FF, effect_id, 1)
+                self._effect = effect_id
+                return True
+            except (OSError, AttributeError, ValueError):
+                return False
+
+    def _stop_locked(self) -> None:
+        from evdev import ecodes as e
+        if self._device is not None and self._effect is not None:
+            try:
+                self._device.write(e.EV_FF, self._effect, 0)
+                self._device.erase_effect(self._effect)
+            except OSError:
+                pass
+            self._effect = None
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop_locked()
+            if self._device is not None:
+                try:
+                    self._device.close()
+                except OSError:
+                    pass
+                self._device = None
 
 
 class ControllerView(QWidget):
@@ -197,8 +306,10 @@ class ControllerView(QWidget):
     COL_CROSS = QColor("#00b7ff")
     COL_SQUARE = QColor("#ff8ad8")
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None,
+                 layout: str = "ps4") -> None:
         super().__init__(parent)
+        self.layout = layout
         self._state = ControllerState()
         self._led_color: QColor | None = None
         self.setMinimumSize(440, 280)
@@ -233,6 +344,10 @@ class ControllerView(QWidget):
         led = (QColor(self._led_color) if self._led_color is not None
                else QColor(self.COL_ACCENT))
 
+        if self.layout == "xbox":
+            self._paint_xbox(painter, buttons, led)
+            return
+
         self._draw_triggers_l2_r2(painter, buttons)
         self._draw_bumpers_l1_r1(painter, buttons)
         self._draw_body_shell(painter)
@@ -255,6 +370,192 @@ class ControllerView(QWidget):
             raw_y=self._state.ry,
             pressed="r3" in buttons,
         )
+
+    # -- vista Xbox -------------------------------------------------------
+    def _paint_xbox(self, painter: QPainter, buttons: set[str],
+                    led: QColor) -> None:
+        self._draw_xbox_triggers(painter, buttons)
+        self._draw_xbox_shell(painter)
+        self._draw_xbox_sticks(painter, buttons)
+        self._draw_xbox_dpad(painter, buttons)
+        self._draw_xbox_face(painter, buttons)
+        self._draw_xbox_center(painter, buttons, led)
+
+    def _draw_xbox_shell(self, painter: QPainter) -> None:
+        body = QPainterPath()
+        body.moveTo(120.0, 92.0)
+        body.cubicTo(78.0, 92.0, 62.0, 118.0, 72.0, 150.0)
+        body.cubicTo(80.0, 192.0, 98.0, 224.0, 128.0, 218.0)
+        body.cubicTo(160.0, 212.0, 162.0, 186.0, 220.0, 186.0)
+        body.cubicTo(278.0, 186.0, 280.0, 212.0, 312.0, 218.0)
+        body.cubicTo(342.0, 224.0, 360.0, 192.0, 368.0, 150.0)
+        body.cubicTo(378.0, 118.0, 362.0, 92.0, 320.0, 92.0)
+        body.closeSubpath()
+
+        grad = QLinearGradient(0.0, 90.0, 0.0, 225.0)
+        grad.setColorAt(0.0, QColor("#2c313b"))
+        grad.setColorAt(0.45, QColor("#1b1e25"))
+        grad.setColorAt(1.0, QColor("#0f1115"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#3a4150"), 2.5))
+        painter.drawPath(body)
+
+        highlight = QPainterPath()
+        highlight.moveTo(128.0, 96.0)
+        highlight.cubicTo(92.0, 96.0, 74.0, 116.0, 82.0, 142.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 2.0))
+        painter.drawPath(highlight)
+
+    def _draw_xbox_triggers(self, painter: QPainter,
+                            buttons: set[str]) -> None:
+        for name, x, label, color in (
+            ("l2", 88.0, "LT", QColor("#2f7bff")),
+            ("r2", 296.0, "RT", QColor("#30a46c")),
+        ):
+            value = self._state.l2 if name == "l2" else self._state.r2
+            ratio = max(0.0, min(1.0, value / 255.0))
+            rect = QRectF(x, 56.0, 56.0, 24.0)
+            painter.setPen(QPen(QColor("#3a4150"), 1.5))
+            painter.setBrush(QBrush(QColor("#15171c")))
+            painter.drawRoundedRect(rect, 8.0, 8.0)
+            if ratio > 0.0:
+                inner = QRectF(rect.x() + 2.0, rect.y() + 2.0,
+                               (rect.width() - 4.0) * ratio,
+                               rect.height() - 4.0)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(color))
+                painter.drawRoundedRect(inner, 6.0, 6.0)
+            painter.setPen(QPen(QColor("#c9d1e0")))
+            painter.setFont(QFont("Sans", 9, QFont.Weight.Bold))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+
+        for name, x, label in (("l1", 108.0, "LB"), ("r1", 276.0, "RB")):
+            active = name in buttons
+            rect = QRectF(x, 78.0, 56.0, 18.0)
+            painter.setPen(QPen(self.COL_ACCENT if active
+                                else QColor("#3a4150"), 1.5))
+            painter.setBrush(QBrush(QColor("#2a3242") if active
+                                    else QColor("#181b21")))
+            painter.drawRoundedRect(rect, 7.0, 7.0)
+            painter.setPen(QPen(QColor("#ffffff") if active
+                                else QColor("#8b93a3")))
+            painter.setFont(QFont("Sans", 8, QFont.Weight.Bold))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+
+    def _draw_xbox_sticks(self, painter: QPainter,
+                          buttons: set[str]) -> None:
+        self._draw_analog_stick(
+            painter, QPointF(150.0, 128.0), self._state.lx, self._state.ly,
+            pressed="l3" in buttons)
+        self._draw_analog_stick(
+            painter, QPointF(288.0, 180.0), self._state.rx, self._state.ry,
+            pressed="r3" in buttons)
+
+    def _draw_xbox_dpad(self, painter: QPainter,
+                        buttons: set[str]) -> None:
+        cx, cy = 150.0, 188.0
+        arm_w, arm_len = 13.0, 17.0
+        hat_x, hat_y = self._state.hat
+        active = {
+            "up": hat_y < 0 or "up" in buttons,
+            "down": hat_y > 0 or "down" in buttons,
+            "left": hat_x < 0 or "left" in buttons,
+            "right": hat_x > 0 or "right" in buttons,
+        }
+        arms = (
+            (QRectF(cx - arm_w / 2, cy - arm_len, arm_w, arm_len), "up"),
+            (QRectF(cx - arm_w / 2, cy, arm_w, arm_len), "down"),
+            (QRectF(cx - arm_len, cy - arm_w / 2, arm_len, arm_w), "left"),
+            (QRectF(cx, cy - arm_w / 2, arm_len, arm_w), "right"),
+        )
+        for rect, direction in arms:
+            on = active[direction]
+            grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            if on:
+                grad.setColorAt(0.0, self.COL_ACCENT)
+                grad.setColorAt(1.0, self.COL_ACCENT.darker(140))
+            else:
+                grad.setColorAt(0.0, QColor("#343a46"))
+                grad.setColorAt(1.0, QColor("#16181e"))
+            path = QPainterPath()
+            path.addRoundedRect(rect, 3.0, 3.0)
+            painter.setPen(QPen(self.COL_ACCENT if on
+                                else QColor("#454d5c"), 1.1))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(path)
+        painter.setPen(QPen(QColor("#121418"), 1.0))
+        painter.setBrush(QBrush(QColor("#1c2027")))
+        painter.drawEllipse(QPointF(cx, cy), arm_w / 2, arm_w / 2)
+
+    def _draw_xbox_face(self, painter: QPainter,
+                        buttons: set[str]) -> None:
+        cx, cy, dist, radius = 300.0, 120.0, 20.0, 11.0
+        specs = (
+            ("triangle", QPointF(cx, cy - dist), QColor("#f0b400"), "Y"),
+            ("circle", QPointF(cx + dist, cy), QColor("#e5484d"), "B"),
+            ("cross", QPointF(cx, cy + dist), QColor("#30a46c"), "A"),
+            ("square", QPointF(cx - dist, cy), QColor("#3b82f6"), "X"),
+        )
+        for name, pos, color, letter in specs:
+            pressed = name in buttons
+            painter.setPen(QPen(QColor("#101216"), 1.3))
+            painter.setBrush(QBrush(QColor("#121418")))
+            painter.drawEllipse(pos, radius + 0.8, radius + 0.8)
+            grad = QRadialGradient(pos.x() - 2.0, pos.y() - 2.0, radius * 1.3)
+            if pressed:
+                grad.setColorAt(0.0, color.lighter(130))
+                grad.setColorAt(1.0, color.darker(140))
+            else:
+                grad.setColorAt(0.0, QColor("#3c4252"))
+                grad.setColorAt(0.5, QColor("#22262f"))
+                grad.setColorAt(1.0, QColor("#16181e"))
+            painter.setPen(QPen(color if pressed else color.darker(160), 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawEllipse(pos, radius, radius)
+            painter.setPen(QPen(QColor("#0d1014") if pressed else color))
+            painter.setFont(QFont("Sans", 10, QFont.Weight.Bold))
+            painter.drawText(QRectF(pos.x() - radius, pos.y() - radius,
+                                    radius * 2, radius * 2),
+                             Qt.AlignmentFlag.AlignCenter, letter)
+
+    def _draw_xbox_center(self, painter: QPainter, buttons: set[str],
+                          led: QColor) -> None:
+        guide = QPointF(220.0, 108.0)
+        pressed = "ps" in buttons
+        painter.setPen(QPen(QColor(led.red(), led.green(), led.blue(), 180),
+                            2.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(guide, 17.0, 17.0)
+        grad = QRadialGradient(guide.x() - 3.0, guide.y() - 3.0, 16.0)
+        if pressed:
+            grad.setColorAt(0.0, QColor("#8ff2a2"))
+            grad.setColorAt(1.0, QColor("#0a6a1f"))
+        else:
+            grad.setColorAt(0.0, QColor("#2c313b"))
+            grad.setColorAt(1.0, QColor("#121418"))
+        painter.setPen(QPen(QColor("#3a4150"), 1.2))
+        painter.setBrush(QBrush(grad))
+        painter.drawEllipse(guide, 15.0, 15.0)
+        painter.setPen(QPen(QColor("#ffffff") if pressed
+                            else QColor("#4fbf63"), 2.4,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(QRectF(guide.x() - 8, guide.y() - 8, 16, 16),
+                        50 * 16, 120 * 16)
+        painter.drawArc(QRectF(guide.x() - 8, guide.y() - 8, 16, 16),
+                        230 * 16, 120 * 16)
+
+        for name, pos, size in (
+            ("share", QPointF(196.0, 150.0), 7.0),
+            ("options", QPointF(244.0, 150.0), 7.0),
+        ):
+            on = name in buttons
+            painter.setPen(QPen(self.COL_ACCENT if on
+                                else QColor("#3a4150"), 1.0))
+            painter.setBrush(QBrush(QColor("#2a3242") if on
+                                    else QColor("#181b21")))
+            painter.drawEllipse(pos, size, size)
 
     def _draw_triggers_l2_r2(self, painter: QPainter,
                             buttons: set[str]) -> None:

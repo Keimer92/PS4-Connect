@@ -10,6 +10,11 @@ from dataclasses import dataclass
 CONTROLLER_RE = re.compile(
     r"wireless controller|dualshock|dualsense|playstation|ps4|sony", re.I)
 EXCLUDE_RE = re.compile(r"xbox|x-box", re.I)
+# Nombres que identifican claramente un mando PlayStation aunque el clon
+# falsee el fabricante (los clones suelen anunciarse como 054C).
+SONY_NAME_RE = re.compile(r"dualshock|dualsense|playstation|ps4|sony", re.I)
+VENDOR_RE = re.compile(r"v([0-9A-Fa-f]{4})p", re.I)
+SONY_VENDOR = "054C"
 
 DEVICE_RE = re.compile(r"Device ([0-9A-F:]{17})\s+(.*)")
 
@@ -55,10 +60,31 @@ def stop_monitor() -> None:
 class Device:
     mac: str
     name: str
+    modalias: str = ""
 
 
 def is_controller_name(name: str) -> bool:
     return bool(CONTROLLER_RE.search(name)) and not EXCLUDE_RE.search(name)
+
+
+def is_ps4_device(name: str, modalias: str = "") -> bool:
+    """True si el dispositivo parece realmente un mando PS4/PS4 clonico.
+
+    "Wireless Controller" es un nombre generico que tambien usan clones de
+    Xbox; si BlueZ conoce el fabricante (Modalias) y no es Sony, se descarta
+    para no abrirle los canales HID del DualShock. Los nombres explicitos
+    (DualShock, DualSense, PlayStation, Sony) se aceptan aunque el clon
+    falsee el fabricante.
+    """
+    if not is_controller_name(name):
+        return False
+    if SONY_NAME_RE.search(name):
+        return True
+    match = VENDOR_RE.search(modalias or "")
+    if match:
+        return match.group(1).upper() == SONY_VENDOR
+    # Sin informacion de fabricante se mantiene el comportamiento anterior.
+    return True
 
 
 def run(args: list[str], timeout: float = 20) -> str:
@@ -89,16 +115,20 @@ def list_devices(state: str = "") -> list[Device]:
 def paired_controllers() -> list[Device]:
     snapshot = _monitor_snapshot()
     if snapshot is not None:
-        return [Device(mac, info["name"]) for mac, info in snapshot.items()
-                if info["paired"] and is_controller_name(info["name"])]
+        return [Device(mac, info["name"], info.get("modalias", ""))
+                for mac, info in snapshot.items()
+                if info["paired"]
+                and is_ps4_device(info["name"], info.get("modalias", ""))]
     return [d for d in list_devices("Paired") if is_controller_name(d.name)]
 
 
 def connected_controllers() -> list[Device]:
     snapshot = _monitor_snapshot()
     if snapshot is not None:
-        return [Device(mac, info["name"]) for mac, info in snapshot.items()
-                if info["connected"] and is_controller_name(info["name"])]
+        return [Device(mac, info["name"], info.get("modalias", ""))
+                for mac, info in snapshot.items()
+                if info["connected"]
+                and is_ps4_device(info["name"], info.get("modalias", ""))]
     return [d for d in list_devices("Connected") if is_controller_name(d.name)]
 
 
@@ -168,15 +198,16 @@ def find_controller(preferred: str = "") -> Device | None:
     snapshot = _monitor_snapshot()
     candidates = paired_controllers() + connected_controllers()
     if snapshot is not None:
-        candidates += [Device(mac, info["name"])
+        candidates += [Device(mac, info["name"], info.get("modalias", ""))
                        for mac, info in snapshot.items()
-                       if is_controller_name(info["name"])]
+                       if is_ps4_device(info["name"],
+                                       info.get("modalias", ""))]
     else:
         candidates += list_devices()
     for device in candidates:
         if device.mac in seen:
             continue
         seen.add(device.mac)
-        if is_controller_name(device.name):
+        if is_ps4_device(device.name, device.modalias):
             return device
     return None

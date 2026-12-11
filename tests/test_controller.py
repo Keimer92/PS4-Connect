@@ -2,7 +2,7 @@ import unittest
 
 try:
     from evdev import ecodes as e
-    from ps4connect import controller_view
+    from psxconnect import controller_view
     HAS_EVDEV = True
 except ImportError:  # pragma: no cover
     HAS_EVDEV = False
@@ -32,6 +32,22 @@ class ControllerStateTests(unittest.TestCase):
         self.assertEqual(self.state.lx, 200)
         self.assertEqual(self.state.r2, 90)
 
+    def test_axis_normalization_xbox(self):
+        ranges = {e.ABS_X: (-32768, 32767), e.ABS_RX: (-32768, 32767)}
+        controller_view.apply_event(self.state, e.EV_ABS, e.ABS_X, 0,
+                                    ranges=ranges)
+        self.assertEqual(self.state.lx, 128)
+        controller_view.apply_event(self.state, e.EV_ABS, e.ABS_X, 32767,
+                                    ranges=ranges)
+        self.assertEqual(self.state.lx, 255)
+        controller_view.apply_event(self.state, e.EV_ABS, e.ABS_X, -32768,
+                                    ranges=ranges)
+        self.assertEqual(self.state.lx, 0)
+        # Los gatillos 0..255 se quedan igual.
+        controller_view.apply_event(self.state, e.EV_ABS, e.ABS_RZ, 90,
+                                    ranges={e.ABS_RZ: (0, 255)})
+        self.assertEqual(self.state.r2, 90)
+
     def test_hat(self):
         controller_view.apply_event(self.state, e.EV_ABS, e.ABS_HAT0X, -1)
         controller_view.apply_event(self.state, e.EV_ABS, e.ABS_HAT0Y, 1)
@@ -57,6 +73,21 @@ class ControllerStateTests(unittest.TestCase):
         controller_view.apply_event(self.state, e.EV_KEY, e.BTN_EAST, 1)
         self.assertNotIn("east", copy.buttons)
         self.assertNotIn("circle", copy.buttons)
+
+    def test_xbox_face_layout(self):
+        # En Xbox: norte=Y (triangulo), oeste=X (cuadrado).
+        controller_view.apply_event(
+            self.state, e.EV_KEY, e.BTN_NORTH, 1, layout="xbox")
+        controller_view.apply_event(
+            self.state, e.EV_KEY, e.BTN_WEST, 1, layout="xbox")
+        self.assertIn("triangle", self.state.buttons)
+        self.assertIn("square", self.state.buttons)
+
+    def test_ps4_face_layout(self):
+        controller_view.apply_event(self.state, e.EV_KEY, e.BTN_NORTH, 1)
+        controller_view.apply_event(self.state, e.EV_KEY, e.BTN_WEST, 1)
+        self.assertIn("square", self.state.buttons)
+        self.assertIn("triangle", self.state.buttons)
 
 
 if __name__ == "__main__":

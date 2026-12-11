@@ -1,6 +1,6 @@
 import unittest
 
-from ps4connect import hid
+from psxconnect import hid
 
 
 def full_report(lx=128, ly=128, rx=128, ry=128, l2=0, r2=0,

@@ -114,7 +114,8 @@ class BluezMonitor(threading.Thread):
                 if not mac:
                     return
             entry = self._devices.setdefault(
-                mac, {"name": "", "connected": False, "paired": False})
+                mac, {"name": "", "connected": False, "paired": False,
+                      "modalias": ""})
             alias = props.get("Alias")
             name = props.get("Name")
             if alias:
@@ -125,6 +126,8 @@ class BluezMonitor(threading.Thread):
                 entry["connected"] = bool(props["Connected"])
             if "Paired" in props:
                 entry["paired"] = bool(props["Paired"])
+            if "Modalias" in props:
+                entry["modalias"] = str(props["Modalias"])
 
     # -- consultas ---------------------------------------------------------
     def snapshot(self) -> dict[str, dict]:

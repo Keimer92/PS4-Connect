@@ -88,6 +88,14 @@ def take_command(mac: str) -> str:
     return text
 
 
+def broadcast_command(text: str) -> int:
+    """Envia una orden a todos los mandos activos. Devuelve cuantos hay."""
+    macs = list_pads()
+    for mac in macs:
+        send_command(mac, text)
+    return len(macs)
+
+
 def set_battery(mac: str, percent: int, status: str) -> None:
     """Publica la bateria del mando para que la GUI la lea."""
     with _lock:

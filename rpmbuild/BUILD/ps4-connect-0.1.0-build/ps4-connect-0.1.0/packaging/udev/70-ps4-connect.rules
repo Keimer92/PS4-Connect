@@ -1,2 +1,0 @@
-# Permite al usuario de la sesion usar /dev/uinput (gamepad virtual).
-KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

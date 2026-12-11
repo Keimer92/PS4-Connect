@@ -20,6 +20,9 @@ def _quote(arg: str) -> str:
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+MODULES_LOAD_FILE = Path("/etc/modules-load.d/psx-connect.conf")
+
+
 def userspacehid_ok(path: Path | None = None) -> bool:
     target = path or paths.BLUETOOTH_INPUT_CONF
     try:
@@ -32,14 +35,33 @@ def userspacehid_ok(path: Path | None = None) -> bool:
     return False
 
 
+def xpad_preload_ok(path: Path | None = None) -> bool:
+    """True si modules-load.d ya pide cargar xpad al arrancar."""
+    target = path or MODULES_LOAD_FILE
+    try:
+        for line in target.read_text(encoding="utf-8").splitlines():
+            if line.split("#", 1)[0].strip() == "xpad":
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def packaged() -> bool:
     """True si la unidad viene instalada por el RPM."""
     return paths.SYSTEM_UNIT_FILE.exists()
 
 
 def apply_userspacehid() -> bool:
-    """Pone UserspaceHID=false en BlueZ (unica accion que necesita root)."""
-    if userspacehid_ok():
+    """Ajusta UserspaceHID=false y precarga xpad (acciones que necesitan root).
+
+    Ambas se hacen en una sola peticion de permisos. Si UserspaceHID ya esta
+    bien solo se toca modules-load.d (sin reiniciar Bluetooth, que
+    desconectaria el mando).
+    """
+    need_hid = not userspacehid_ok()
+    need_xpad = not xpad_preload_ok()
+    if not need_hid and not need_xpad:
         return True
     if shutil.which("pkexec") is None:
         return False
@@ -50,16 +72,34 @@ def apply_userspacehid() -> bool:
         except (subprocess.SubprocessError, OSError):
             return False
         time.sleep(1)
-        return userspacehid_ok()
+        return userspacehid_ok() and xpad_preload_ok()
     script = """
 set -e
-cp -n /etc/bluetooth/input.conf /etc/bluetooth/input.conf.bak 2>/dev/null || true
-if grep -q "^UserspaceHID" /etc/bluetooth/input.conf; then
-    sed -i "s/^UserspaceHID.*/UserspaceHID=false/" /etc/bluetooth/input.conf
-else
-    sed -i "/^\\[General\\]/a UserspaceHID=false" /etc/bluetooth/input.conf
+changed_hid=0
+conf=/etc/bluetooth/input.conf
+if [ -f "$conf" ]; then
+    if ! grep -q '^[[:space:]]*UserspaceHID=false' "$conf"; then
+        cp -n "$conf" "$conf.bak" 2>/dev/null || true
+        if grep -q '^[[:space:]]*UserspaceHID' "$conf"; then
+            sed -i "s/^[[:space:]]*UserspaceHID.*/UserspaceHID=false/" "$conf"
+        elif grep -q '^\\[General\\]' "$conf"; then
+            sed -i "/^\\[General\\]/a UserspaceHID=false" "$conf"
+        else
+            printf '\\n[General]\\nUserspaceHID=false\\n' >> "$conf"
+        fi
+        changed_hid=1
+    fi
 fi
-systemctl restart bluetooth
+mods=/etc/modules-load.d/psx-connect.conf
+mkdir -p "$(dirname "$mods")"
+touch "$mods"
+if ! grep -qx 'xpad' "$mods"; then
+    echo xpad >> "$mods"
+fi
+modprobe xpad 2>/dev/null || true
+if [ "$changed_hid" = 1 ]; then
+    systemctl restart bluetooth
+fi
 """
     try:
         subprocess.run(["pkexec", "bash", "-c", script], timeout=180,
@@ -67,15 +107,15 @@ systemctl restart bluetooth
     except (subprocess.SubprocessError, OSError):
         return False
     time.sleep(1)
-    return userspacehid_ok()
+    return userspacehid_ok() and xpad_preload_ok()
 
 
 def command(action: str) -> list[str]:
     """Comando del programa para una accion (daemon, menu...)."""
-    exe = shutil.which("ps4connect")
+    exe = shutil.which("psxconnect")
     if exe:
         return [exe, action]
-    return [sys.executable, "-m", "ps4connect", action]
+    return [sys.executable, "-m", "psxconnect", action]
 
 
 def bridge_command() -> str:
@@ -83,7 +123,7 @@ def bridge_command() -> str:
 
 
 def _pythonpath_line() -> str | None:
-    if shutil.which("ps4connect"):
+    if shutil.which("psxconnect"):
         return None
     src = Path(__file__).resolve().parents[1]
     return f"Environment=PYTHONPATH={_quote(str(src))}"
@@ -94,7 +134,7 @@ def unit_content() -> str:
     env = _pythonpath_line()
     lines = [
         "[Unit]",
-        "Description=PS4 Connect - puente HID del mando PS4/clon",
+        "Description=PSX Connect - puente HID de mandos PS4 y soporte Xbox",
         "After=graphical-session.target",
         "PartOf=graphical-session.target",
         "",
@@ -107,6 +147,7 @@ def unit_content() -> str:
     lines += [
         "Restart=always",
         "RestartSec=5",
+        "RestartPreventExitStatus=3",
         "Nice=10",
         "",
         "[Install]",
@@ -121,13 +162,32 @@ def desktop_content() -> str:
     return "\n".join([
         "[Desktop Entry]",
         "Type=Application",
-        "Name=PS4 Connect",
-        "Comment=Conexion automatica del mando PS4 / PS4 clonico",
+        "Name=PSX Connect",
+        "Comment=Conexion automatica de mandos PS4 y Xbox",
         f"Exec={exec_line}",
-        "Icon=input-gaming",
+        "Icon=psx-connect",
         "Terminal=false",
         "Categories=Utility;",
         "StartupNotify=true",
+        "",
+    ])
+
+
+def autostart_content() -> str:
+    """Entrada XDG que arranca la GUI minimizada en la bandeja."""
+    exec_line = " ".join(_quote(arg) for arg in command("gui") + ["--tray"])
+    return "\n".join([
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=PSX Connect",
+        "Comment=Conexion automatica de mandos PS4 y Xbox",
+        f"Exec={exec_line}",
+        "Icon=psx-connect",
+        "Terminal=false",
+        "Categories=Utility;",
+        "StartupNotify=false",
+        "X-GNOME-Autostart-enabled=true",
+        "X-KDE-autostart-after=panel",
         "",
     ])
 
@@ -159,6 +219,17 @@ def migrate_legacy_config() -> bool:
     return True
 
 
+def migrate_previous_app() -> bool:
+    """Conserva la configuracion de la version anterior ("PS4 Connect")."""
+    previous = paths.PREVIOUS_CONFIG_FILE
+    if paths.CONFIG_FILE.exists() or not previous.exists():
+        return False
+    paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(previous, paths.CONFIG_FILE)
+    log(f"configuracion migrada desde {paths.PREVIOUS_APP_ID}")
+    return True
+
+
 def cleanup_legacy() -> list[Path]:
     """Detiene y elimina la instalacion anterior basada en bash."""
     removed: list[Path] = []
@@ -186,14 +257,18 @@ def install() -> int:
     except ImportError:
         log("falta python3-evdev")
         return 2
+    if not userspacehid_ok() or not xpad_preload_ok():
+        log("aplicando configuracion del sistema (UserspaceHID / xpad)")
+        apply_userspacehid()
     if not userspacehid_ok():
-        log("aplicando UserspaceHID=false (requiere root)")
-        if not apply_userspacehid():
-            log("no se pudo aplicar UserspaceHID=false")
-            return 4
+        log("no se pudo aplicar UserspaceHID=false")
+        return 4
+    if not xpad_preload_ok():
+        log("aviso: no se pudo precargar xpad (los mandos Xbox pueden "
+            "reenumerarse como PlayStation en el primer enchufe)")
 
     for directory in (paths.BIN_DIR, paths.UNIT_DIR, paths.APPS_DIR,
-                      paths.STATE_DIR, paths.CONFIG_DIR):
+                      paths.AUTOSTART_DIR, paths.STATE_DIR, paths.CONFIG_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
     if packaged():
@@ -206,7 +281,11 @@ def install() -> int:
     else:
         paths.UNIT_FILE.write_text(unit_content(), encoding="utf-8")
         paths.DESKTOP_FILE.write_text(desktop_content(), encoding="utf-8")
+    # El autoarranque es por usuario (preferencia de la sesion); si el RPM
+    # trae una copia en /etc/xdg/autostart, esta la sustituye por nombre.
+    paths.AUTOSTART_FILE.write_text(autostart_content(), encoding="utf-8")
     migrate_legacy_config()
+    migrate_previous_app()
     cleanup_legacy()
 
     control("daemon-reload")
@@ -220,6 +299,10 @@ def install() -> int:
 
 def uninstall() -> None:
     control("disable", "--now", paths.SERVICE)
+    try:
+        paths.AUTOSTART_FILE.unlink()
+    except OSError:
+        pass
     if not packaged():
         for path in (paths.UNIT_FILE, paths.DESKTOP_FILE):
             try:

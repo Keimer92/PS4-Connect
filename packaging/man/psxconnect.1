@@ -1,17 +1,23 @@
-.TH PS4CONNECT 1 "9 de diciembre de 2026" "PS4 Connect 0.1.0" "Manual del usuario"
+.TH PSXCONNECT 1 "10 de diciembre de 2026" "PSX Connect 0.1.0" "Manual del usuario"
 .SH NOMBRE
-ps4connect \- conexion automatica y puente HID para mandos PS4 o clones
+psxconnect \- conexion automatica y puente HID para mandos PS4 y Xbox
 .SH SINOPSIS
-.B ps4connect
+.B psxconnect
 [\fIcomando\fR] [\fIopciones\fR]
 .SH DESCRIPCION
-.B ps4connect
+.B psxconnect
 mantiene conectado un mando PS4 o un clon de DualShock 4 y lo expone como
 gamepad virtual en Linux mediante \fBuinput\fR.
 Algunos clones abren el canal HID antes de que el enlace Bluetooth este
 cifrado; el kernel lo rechaza y el mando se desconecta. El puente abre los
 canales desde el PC una vez cifrado el enlace.
+Para mandos Xbox (originales y clones) detecta los dispositivos y precarga
+el driver \fBxpad\fR al arrancar.
 .SH COMANDOS
+.TP
+.B gui
+Interfaz grafica Qt. Con \fB\-\-tray\fR (o \fB\-\-minimized\fR) arranca
+oculta en el area de notificaciones.
 .TP
 .B menu
 Menu interactivo de texto (por defecto en una terminal).
@@ -42,20 +48,23 @@ Guarda el color del LED (\fIRRGGBB\fR o \fIauto\fR).
 Ejecuta el puente en primer plano (lo usa el servicio).
 .SH ARCHIVOS
 .TP
-.I ~/.config/ps4-connect/config
+.I ~/.config/psx-connect/config
 Configuracion, por ejemplo \fBled = 0000FF\fR.
 .TP
-.I ~/.local/state/ps4-connect/auto.log
+.I ~/.local/state/psx-connect/auto.log
 Registro de emparejamiento.
+.TP
+.I ~/.config/autostart/psx-connect.desktop
+Arranque automatico de la GUI en el area de notificaciones.
 .TP
 .I /etc/bluetooth/input.conf
 Debe contener \fBUserspaceHID=false\fR (lo aplica el instalador).
 .SH EJEMPLO
 .PP
 .nf
-ps4connect install
-ps4connect led 0000FF
-ps4connect status
+psxconnect install
+psxconnect led 0000FF
+psxconnect status
 .fi
 .SH AUTOR
 Keimer.

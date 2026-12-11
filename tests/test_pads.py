@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ps4connect import pads
+from psxconnect import pads
 
 MAC = "DB:12:A7:9D:F8:1F"
 
@@ -44,6 +44,14 @@ class PadsRegistryTests(unittest.TestCase):
     def test_corrupt_file_is_ignored(self):
         pads.PADS_FILE.write_text("no es json")
         self.assertEqual(pads.list_pads(), {})
+
+    def test_broadcast_command(self):
+        pads.register(MAC, "/dev/input/event20")
+        pads.register("aa:bb:cc:dd:ee:ff", "/dev/input/event21")
+        self.assertEqual(pads.broadcast_command("led preview 00FF00"), 2)
+        self.assertEqual(pads.take_command(MAC), "led preview 00FF00")
+        self.assertEqual(pads.take_command("AA:BB:CC:DD:EE:FF"),
+                         "led preview 00FF00")
 
     def test_battery_roundtrip(self):
         self.assertIsNone(pads.get_battery(MAC))

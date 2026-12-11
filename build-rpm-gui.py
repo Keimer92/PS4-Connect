@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GUI para compilar e instalar el RPM de PS4 Connect."""
+"""GUI para compilar e instalar el RPM de PSX Connect."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ RPM_DIR = os.path.join(ROOT, "rpmbuild", "RPMS")
 class BuildWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Compilar PS4 Connect (RPM)")
+        self.setWindowTitle("Compilar PSX Connect (RPM)")
         self.setWindowIcon(QIcon.fromTheme("system-software-install"))
         self.resize(900, 580)
         self._install_after = False
@@ -58,7 +58,7 @@ class BuildWindow(QMainWindow):
         layout.setSpacing(10)
 
         title = QLabel(
-            "<h2 style='margin:0'>Compilar e instalar PS4 Connect</h2>"
+            "<h2 style='margin:0'>Compilar e instalar PSX Connect</h2>"
             "<span style='color:gray'>Genera el RPM del proyecto y lo instala "
             "en el sistema</span>")
         layout.addWidget(title)
@@ -134,7 +134,7 @@ class BuildWindow(QMainWindow):
             if code == 0:
                 self._append(
                     "\nSi el servicio estaba instalado en el usuario, ejecuta:\n"
-                    "  ps4connect install\n"
+                    "  psxconnect install\n"
                     "para migrarlo a la version del paquete del sistema.\n")
             self._done(code)
 
@@ -163,7 +163,7 @@ class BuildWindow(QMainWindow):
             QProcess.startDetached(self._superinstall, [rpm])
             self._append(
                 "\nTras instalar, si el servicio estaba en el usuario:\n"
-                "  ps4connect install\n")
+                "  psxconnect install\n")
             self._done(0)
             return
         self._phase = "install"
@@ -183,8 +183,8 @@ class BuildWindow(QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("PS4 Connect")
-    app.setDesktopFileName("ps4-connect")
+    app.setApplicationName("PSX Connect")
+    app.setDesktopFileName("psx-connect")
     window = BuildWindow()
     window.show()
     return app.exec()

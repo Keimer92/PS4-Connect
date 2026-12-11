@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ps4-connect"
+name = "psx-connect"
 version = "0.1.0"
-description = "Conexion automatica y puente HID para mandos PS4/clon en Linux"
+description = "Conexion automatica y puente HID para mandos PS4 y Xbox (originales y clones) en Linux"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "Keimer" }]
-keywords = ["ps4", "dualshock", "bluetooth", "gamepad", "uinput", "linux"]
+keywords = ["ps4", "xbox", "dualshock", "bluetooth", "gamepad", "uinput", "linux"]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
@@ -26,7 +26,7 @@ dependencies = [
 dev = ["pytest>=7"]
 
 [project.scripts]
-ps4connect = "ps4connect.cli:main"
+psxconnect = "psxconnect.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
