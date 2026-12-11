@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PS4 Connect
+Comment=Conexion automatica del mando PS4 / PS4 clonico
+Exec=ps4connect gui
+Icon=ps4-connect
+Terminal=false
+Categories=Utility;
+StartupNotify=true

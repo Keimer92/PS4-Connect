@@ -1,0 +1,14 @@
+[Unit]
+Description=PS4 Connect - puente HID del mando PS4/clon
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ps4connect daemon
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=default.target

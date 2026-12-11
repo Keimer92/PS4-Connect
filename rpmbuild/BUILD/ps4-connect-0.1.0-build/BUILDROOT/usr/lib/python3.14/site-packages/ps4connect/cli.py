@@ -1,0 +1,245 @@
+"""Interfaz de linea de comandos de PS4 Connect."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import (__version__, bluetooth, bridge, config, diagnostics, pairing,
+               paths, service)
+from .inputdev import working_controller_mac
+
+LED_PRESETS = {
+    "1": ("Azul (clasico PS4)", "0000FF"),
+    "2": ("Rojo", "FF0000"),
+    "3": ("Verde", "00FF00"),
+    "4": ("Blanco", "FFFFFF"),
+    "5": ("Amarillo", "FFFF00"),
+    "6": ("Cian", "00FFFF"),
+    "7": ("Magenta", "FF00FF"),
+    "8": ("Naranja", "FF6000"),
+    "9": ("Morado", "8000FF"),
+    "10": ("Apagada", "000000"),
+    "11": ("Automatico (no cambiar)", "auto"),
+}
+
+
+def _stop_service() -> None:
+    service.control("stop", paths.SERVICE)
+
+
+def _start_service() -> None:
+    service.control("start", paths.SERVICE)
+
+
+def cmd_install(_args) -> int:
+    rc = service.install()
+    if rc == 0:
+        print("Fix aplicado.")
+        print("Enciende el mando (boton PS): aparecera como gamepad.")
+        print("Tambien arrancara solo en futuras sesiones.")
+        if sys.stdin.isatty() and _ask("Quieres elegir ahora el color del LED? [s/N] "):
+            cmd_led(argparse.Namespace(value=""))
+    elif rc == 2:
+        print("Falta el paquete python3-evdev. Instalalo con:", file=sys.stderr)
+        print("  sudo dnf install python3-evdev", file=sys.stderr)
+    elif rc == 4:
+        print("No se pudo aplicar UserspaceHID=false en /etc/bluetooth/input.conf.",
+              file=sys.stderr)
+        print("Es necesario para que el mando funcione. Ejecuta con permisos:",
+              file=sys.stderr)
+        print('  sudo sed -i "/^\\[General\\]/a UserspaceHID=false" '
+              "/etc/bluetooth/input.conf", file=sys.stderr)
+        print("  sudo systemctl restart bluetooth", file=sys.stderr)
+    else:
+        print(f"No se pudo instalar el servicio. Revisa:\n"
+              f"  systemctl --user status {paths.SERVICE}", file=sys.stderr)
+    return rc
+
+
+def cmd_uninstall(_args) -> int:
+    if not sys.stdin.isatty() or _ask("Se detendra y eliminara el servicio. "
+                                     "Continuar? [S/n] ", default=True):
+        service.uninstall()
+        print("Fix desinstalado.")
+    return 0
+
+
+def cmd_status(_args) -> int:
+    print(diagnostics.status_text(), end="")
+    return 0
+
+
+def cmd_diagnose(_args) -> int:
+    print(diagnostics.diagnose_report(), end="")
+    return 0
+
+
+def cmd_test(args) -> int:
+    _stop_service()
+    try:
+        rc = bridge.run(test_seconds=args.seconds)
+    finally:
+        _start_service()
+    if rc == 0:
+        mac = working_controller_mac()
+        print(f"Mando conectado y operativo{f': {mac}' if mac else ''}.")
+    else:
+        print("No se pudo conectar el mando.", file=sys.stderr)
+        print("Comprueba que este encendido (PS) y el Bluetooth activo.",
+              file=sys.stderr)
+    return rc
+
+
+def cmd_pair(_args) -> int:
+    _stop_service()
+    try:
+        ok = pairing.attempt_once()
+    finally:
+        _start_service()
+    if ok:
+        macs = bluetooth.paired_controller_macs()
+        print(f"Emparejado: {macs[0] if macs else 'mando'}")
+        return 0
+    print("No se pudo emparejar. Pon el mando en modo Share+PS y reintenta.",
+          file=sys.stderr)
+    return 1
+
+
+def choose_led() -> None:
+    current = config.load().led
+    print(f"\nColor actual: {current}")
+    for key, (label, _value) in LED_PRESETS.items():
+        print(f"  {key:>2}) {label}")
+    print("  12) Color personalizado (RRGGBB)")
+    choice = input("Elige: ").strip()
+    if choice in LED_PRESETS:
+        value = LED_PRESETS[choice][1]
+    elif choice == "12":
+        value = input("Color RRGGBB: ").strip()
+    else:
+        return
+    try:
+        saved = config.set_led(value)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return
+    print(f"Color guardado: {saved}")
+    print("Se aplicara al conectar el mando (o ahora si ya esta conectado).")
+
+
+def cmd_led(args) -> int:
+    value = args.value
+    if not value:
+        if sys.stdin.isatty():
+            choose_led()
+        else:
+            print(config.load().led)
+        return 0
+    try:
+        saved = config.set_led(value)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    print(f"Color LED guardado: {saved}")
+    print("Se aplicara al conectar el mando (o ahora mismo si ya esta conectado).")
+    return 0
+
+
+def cmd_daemon(args) -> int:
+    return bridge.run_daemon(mac=args.mac)
+
+
+def cmd_menu(_args) -> int:
+    while True:
+        print("\n=== PS4 Connect ===")
+        print("  1) Probar conexion ahora")
+        print("  2) Emparejar de nuevo (Share+PS)")
+        print("  3) Color de la luz LED")
+        print("  4) Aplicar fix automatico")
+        print("  5) Ver diagnostico")
+        print("  6) Ver estado")
+        print("  7) Desinstalar fix")
+        print("  0) Salir")
+        choice = input("Opcion: ").strip()
+        if choice == "1":
+            cmd_test(argparse.Namespace(seconds=70))
+        elif choice == "2":
+            cmd_pair(None)
+        elif choice == "3":
+            choose_led()
+        elif choice == "4":
+            cmd_install(None)
+        elif choice == "5":
+            cmd_diagnose(None)
+        elif choice == "6":
+            cmd_status(None)
+        elif choice == "7":
+            cmd_uninstall(None)
+        elif choice in ("0", "q", ""):
+            return 0
+
+
+def _ask(prompt: str, default: bool = False) -> bool:
+    try:
+        answer = input(prompt).strip().lower()
+    except EOFError:
+        return default
+    if not answer:
+        return default
+    return answer in ("s", "si", "sí", "y", "yes")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ps4connect",
+        description="Conexion automatica del mando PS4/clon en Linux.")
+    parser.add_argument("--version", action="version",
+                        version=f"PS4 Connect {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("menu", help="menu interactivo de texto")
+    sub.add_parser("install", help="instala y activa el servicio")
+    sub.add_parser("uninstall", help="detiene y elimina el servicio")
+    sub.add_parser("status", help="estado del servicio y del mando")
+    sub.add_parser("diagnose", help="informe de diagnostico")
+    sub.add_parser("pair", help="re-empareja (mando en modo Share+PS)")
+
+    test = sub.add_parser("test", help="prueba la conexion ahora")
+    test.add_argument("--seconds", type=int, default=70,
+                      help="segundos de espera (por defecto 70)")
+
+    led = sub.add_parser("led", help="color del LED (RRGGBB o auto)")
+    led.add_argument("value", nargs="?", default="")
+
+    daemon = sub.add_parser("daemon", help="ejecuta el puente en primer plano")
+    daemon.add_argument("--mac", default="", help="MAC del mando")
+    return parser
+
+
+COMMANDS = {
+    "menu": cmd_menu,
+    "install": cmd_install,
+    "uninstall": cmd_uninstall,
+    "status": cmd_status,
+    "diagnose": cmd_diagnose,
+    "pair": cmd_pair,
+    "test": cmd_test,
+    "led": cmd_led,
+    "daemon": cmd_daemon,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        if sys.stdin.isatty():
+            return cmd_menu(None)
+        parser.print_help()
+        return 0
+    return COMMANDS[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

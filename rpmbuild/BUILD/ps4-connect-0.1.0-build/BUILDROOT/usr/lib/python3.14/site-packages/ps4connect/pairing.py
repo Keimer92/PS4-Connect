@@ -1,0 +1,104 @@
+"""Emparejamiento que persiste en clones de DualShock 4."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import time
+
+from . import bluetooth, hid, inputdev
+from .log import log
+
+
+def scan_until_seen(mac: str, seconds: int = 12) -> bool:
+    """Tras `remove`, BlueZ borra el dispositivo: hay que redescubrirlo."""
+    bluetooth.run(["bluetoothctl", "--timeout", str(seconds), "scan", "on"],
+                  timeout=seconds + 5)
+    return any(device.mac == mac.upper()
+               for device in bluetooth.list_devices())
+
+
+def commit_pairing(mac: str) -> bool:
+    """Empareja y mantiene el HID abierto para que el clon guarde la clave.
+
+    `pair` se lanza en segundo plano porque hay que abrir la sesion HID en
+    cuanto aparece "Pairing successful", antes de que BlueZ suelte el enlace
+    (~2 s). Si se espera a que `pair` termine, el clon lo da por abandonado.
+    """
+    mac = mac.upper()
+    bluetooth.run(["bluetoothctl", "remove", mac])
+    time.sleep(1)
+    if not scan_until_seen(mac, 15):
+        log(f"no se pudo redescubrir {mac} tras borrar el emparejamiento")
+        return False
+    bluetooth.run(["bluetoothctl", "pairable", "on"])
+
+    reports = 0
+    paired = False
+    with tempfile.NamedTemporaryFile(mode="w+", suffix=".log",
+                                     prefix="ps4connect-pair-") as tmp:
+        proc = subprocess.Popen(
+            ["bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "30",
+             "pair", mac],
+            stdout=tmp, stderr=subprocess.STDOUT, text=True)
+        try:
+            for _ in range(150):
+                tmp.flush()
+                with open(tmp.name, encoding="utf-8", errors="replace") as read:
+                    content = read.read()
+                if "Pairing successful" in content:
+                    paired = True
+                    break
+                if "Failed to pair" in content:
+                    break
+                time.sleep(0.2)
+            if paired:
+                reports = hid.pairing_session(mac)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    bluetooth.run(["bluetoothctl", "trust", mac])
+    bluetooth.run(["bluetoothctl", "pairable", "off"])
+    if not paired:
+        log(f"el emparejamiento con {mac} fallo")
+        return False
+    log(f"sesion HID tras emparejar: {reports} informes")
+    # Basta con que el clon haya recibido la sesion HID: asi guarda la clave.
+    return reports > 0
+
+
+def attempt_once(allow_scan: bool = True) -> bool:
+    """Un intento completo: usar la clave guardada o crear una que persista."""
+    # 1) Ya hay un mando operativo con su dispositivo de entrada.
+    for mac in bluetooth.paired_controller_macs():
+        if inputdev.ps4_input_present(mac):
+            return True
+    connected = bluetooth.connected_controller_mac()
+    if connected and inputdev.ps4_input_present(connected):
+        return True
+
+    # 2) Reutilizar un emparejamiento guardado (mando esperando al PC).
+    for mac in bluetooth.paired_controller_macs():
+        log(f"probando conexion con {mac}")
+        if bluetooth.try_connect(mac):
+            log(f"conectado con {mac}")
+            return True
+
+    # 3) Mando anunciandose (modo emparejamiento). Si ya tenia clave pero no
+    #    conecta, el clon no la guardo: hay que re-emparejar con HID.
+    if not allow_scan:
+        return False
+    for mac in bluetooth.scan_controllers():
+        if bluetooth.is_paired(mac):
+            log(f"{mac} se anuncia pero no conecta; re-emparejando")
+        else:
+            log(f"mando nuevo en modo emparejamiento ({mac})")
+        if commit_pairing(mac):
+            log(f"emparejamiento guardado en el mando ({mac})")
+            return True
+    return False

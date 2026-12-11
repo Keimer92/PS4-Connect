@@ -1,0 +1,148 @@
+"""Estado e informe de diagnostico."""
+
+from __future__ import annotations
+
+import platform
+import re
+import subprocess
+from pathlib import Path
+
+from . import bluetooth, paths
+from .config import load as load_config
+from .inputdev import working_controller_mac
+from .service import (bridge_command, is_active, is_enabled,
+                      userspacehid_ok)
+
+
+def _run(args: list[str], timeout: float = 20) -> str:
+    try:
+        return subprocess.run(args, capture_output=True, text=True,
+                              timeout=timeout).stdout
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def _os_release() -> str:
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return platform.platform()
+
+
+def _info_lines(mac: str) -> str:
+    lines = bluetooth.info(mac).splitlines()
+    keep = re.compile(r"Name|Alias|Paired|Trusted|Connected|Battery|Icon")
+    return "\n".join(line for line in lines if keep.search(line))
+
+
+def _log_tail(path: Path, count: int) -> str:
+    try:
+        return "\n".join(path.read_text(encoding="utf-8",
+                                       errors="replace").splitlines()[-count:])
+    except OSError:
+        return ""
+
+
+def status_text() -> str:
+    active = "active" if is_active() else "inactivo"
+    enabled = "enabled" if is_enabled() else "no instalado"
+    led = load_config().led
+    out = [
+        "ESTADO DEL FIX",
+        "==============",
+        f"Servicio: {active}",
+        f"Arranque automatico: {enabled}",
+        f"Puente: {bridge_command()}",
+        f"UserspaceHID: {'false (correcto)' if userspacehid_ok() else 'no configurado (necesario)'}",
+        f"Color LED: {led}",
+        f"Config:    {paths.CONFIG_FILE}",
+        "",
+    ]
+    mac = working_controller_mac()
+    if mac:
+        out.append(f"MANDO OPERATIVO AHORA: {mac}")
+        out.append(_info_lines(mac))
+    else:
+        out.append("Mando PS4 operativo ahora: no")
+        paired = bluetooth.paired_controller_macs()
+        if paired:
+            out.append(f"Ultimo mando emparejado: {paired[0]}")
+    out += ["", "ULTIMAS LINEAS DEL REGISTRO",
+            "===========================", _log_tail(paths.LOG_FILE, 25)]
+    if is_active():
+        out.append(_run(["journalctl", "--user", "-u", paths.SERVICE,
+                         "-n", "10", "--no-pager"]))
+    return "\n".join(out) + "\n"
+
+
+def diagnose_report() -> str:
+    macs = bluetooth.paired_controller_macs()
+    mac = macs[0] if macs else ""
+    uinput_ok = paths.UINPUT.exists() and _can_write(paths.UINPUT)
+    bt_state = _run(["systemctl", "is-active", "bluetooth"]).strip() or "desconocido"
+    version = _run(["bluetoothctl", "--version"]).strip()
+    out = [
+        "DIAGNOSTICO DEL MANDO PS4",
+        "=========================",
+        "",
+        f"Equipo: {platform.system()} {platform.release()} {platform.machine()}",
+        f"Distribucion: {_os_release()}",
+        f"Bluetooth: {bt_state} ({version})",
+        "",
+        "ADAPTADOR",
+        "---------",
+        "\n".join(_run(["bluetoothctl", "show"]).splitlines()[:12]),
+        "",
+        "DISPOSITIVOS CONOCIDOS",
+        "----------------------",
+        _run(["bluetoothctl", "devices"]).rstrip(),
+        "",
+    ]
+    if mac:
+        out += [f"MANDO DETECTADO: {mac}", "----------------------",
+                bluetooth.info(mac).rstrip(), ""]
+    else:
+        out += ["No hay ningun mando PS4 emparejado con este PC.", ""]
+    events = _run(["journalctl", "--no-pager", "-n", "4000"], timeout=30)
+    pattern = re.compile(
+        r"bluedevilwizard|DB:12|Wireless Controller|HIDP|security block|"
+        r"Authentication Failure|input.*connect", re.I)
+    out += ["EVENTOS RECIENTES DE BLUETOOTH", "------------------------------",
+            "\n".join([line for line in events.splitlines()
+                       if pattern.search(line)][-25:]) or "(sin eventos)",
+            ""]
+    out += [
+        "ESTADO DEL FIX",
+        "--------------",
+        f"Servicio: {'active' if is_active() else 'inactivo'} / "
+        f"{'enabled' if is_enabled() else 'no instalado'}",
+        f"UserspaceHID: {'false (correcto)' if userspacehid_ok() else 'NO configurado'}",
+        f"uinput: {'accesible' if uinput_ok else 'SIN permiso de escritura'}",
+        f"Config:   {paths.CONFIG_FILE}",
+        f"Registro: {paths.LOG_FILE}",
+    ]
+    if paths.LOG_FILE.exists():
+        out += ["", "Ultimas lineas del registro:",
+                _log_tail(paths.LOG_FILE, 15)]
+    if is_active():
+        out += ["", "Registro del puente (journal):",
+                _run(["journalctl", "--user", "-u", paths.SERVICE,
+                      "-n", "15", "--no-pager"])]
+    out += [
+        "",
+        "CONCLUSION",
+        "----------",
+        "El firmware del clon abre el canal HID antes de que el enlace este",
+        "cifrado; el kernel lo rechaza y el clon no reintenta. PS4 Connect abre",
+        "los canales desde el PC tras el cifrado y traduce los informes a un",
+        "gamepad virtual. UserspaceHID=false evita que bluetoothd compita.",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def _can_write(path: Path) -> bool:
+    import os
+    return os.access(path, os.W_OK)

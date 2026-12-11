@@ -1,0 +1,813 @@
+"""Test visual del mando: lector evdev y dibujo del control."""
+
+from __future__ import annotations
+
+import math
+import select
+import time
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QThread, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from . import pads
+
+VIRTUAL_PAD_NAME = "Microsoft X-Box 360 pad"
+VIRTUAL_PAD_PHYS = "py-evdev-uinput"
+
+AXIS_NAMES = ("lx", "ly", "rx", "ry")
+
+
+@dataclass
+class ControllerState:
+    buttons: set[str] = field(default_factory=set)
+    lx: int = 128
+    ly: int = 128
+    rx: int = 128
+    ry: int = 128
+    l2: int = 0
+    r2: int = 0
+    hat: tuple[int, int] = (0, 0)
+
+    def snapshot(self) -> "ControllerState":
+        return ControllerState(set(self.buttons), self.lx, self.ly, self.rx,
+                               self.ry, self.l2, self.r2, self.hat)
+
+
+def drift_offsets(samples: list[ControllerState]) -> dict[str, float] | None:
+    """Desviacion media respecto al centro (128) de cada eje."""
+    if not samples:
+        return None
+    total = len(samples)
+    return {name: sum(getattr(s, name) for s in samples) / total - 128.0
+            for name in AXIS_NAMES}
+
+
+def _maps():
+    from evdev import ecodes as e
+    buttons = {
+        e.BTN_SOUTH: "cross",
+        e.BTN_EAST: "circle",
+        e.BTN_NORTH: "square",
+        e.BTN_WEST: "triangle",
+        e.BTN_TL: "l1",
+        e.BTN_TR: "r1",
+        e.BTN_SELECT: "share",
+        e.BTN_START: "options",
+        e.BTN_THUMBL: "l3",
+        e.BTN_THUMBR: "r3",
+        e.BTN_MODE: "ps",
+        e.BTN_TRIGGER_HAPPY1: "touchpad",
+    }
+    axes = {
+        e.ABS_X: "lx", e.ABS_Y: "ly", e.ABS_RX: "rx", e.ABS_RY: "ry",
+        e.ABS_Z: "l2", e.ABS_RZ: "r2",
+    }
+    hats = {e.ABS_HAT0X: 0, e.ABS_HAT0Y: 1}
+    return buttons, axes, hats
+
+
+def apply_event(state: ControllerState, ev_type: int, code: int,
+                value: int) -> bool:
+    """Actualiza el estado con un evento evdev. Devuelve True si cambio."""
+    from evdev import ecodes as e
+    buttons, axes, hats = _maps()
+    if ev_type == e.EV_KEY:
+        name = buttons.get(code)
+        if name is None:
+            return False
+        before = name in state.buttons
+        if value:
+            state.buttons.add(name)
+        else:
+            state.buttons.discard(name)
+        return before != bool(value)
+    if ev_type == e.EV_ABS:
+        if code in axes:
+            name = axes[code]
+            if getattr(state, name) == value:
+                return False
+            setattr(state, name, value)
+            return True
+        if code in hats:
+            index = hats[code]
+            hat = list(state.hat)
+            if hat[index] == value:
+                return False
+            hat[index] = value
+            state.hat = (hat[0], hat[1])
+            return True
+    return False
+
+
+class GamepadReader(QThread):
+    """Lee un gamepad virtual y emite su estado.
+
+    Con `mac`, sigue la entrada publicada en pads.json (asi sobrevive a que
+    el puente recree el dispositivo). Sin `mac`, busca el primer pad virtual.
+    """
+
+    state_changed = Signal(object)
+    connection_changed = Signal(bool)
+
+    def __init__(self, mac: str = "", parent=None):
+        super().__init__(parent)
+        self.mac = mac.upper()
+        self._running = True
+
+    def stop(self) -> None:
+        self._running = False
+
+    def _find(self):
+        try:
+            from evdev import InputDevice, list_devices
+        except ImportError:
+            return None
+        if self.mac:
+            path = pads.list_pads().get(self.mac)
+            if not path:
+                return None
+            try:
+                return InputDevice(path)
+            except OSError:
+                return None
+        for path in list_devices():
+            try:
+                device = InputDevice(path)
+            except OSError:
+                continue
+            if device.name == VIRTUAL_PAD_NAME and device.phys == VIRTUAL_PAD_PHYS:
+                return device
+            device.close()
+        return None
+
+    def run(self) -> None:  # pragma: no cover - requiere hardware
+        state = ControllerState()
+        while self._running:
+            device = self._find()
+            if device is None:
+                self.connection_changed.emit(False)
+                time.sleep(1)
+                continue
+            self.connection_changed.emit(True)
+            try:
+                while self._running:
+                    ready, _, _ = select.select([device.fileno()], [], [], 0.5)
+                    if not ready:
+                        continue
+                    for event in device.read():
+                        if apply_event(state, event.type, event.code,
+                                       event.value):
+                            self.state_changed.emit(state.snapshot())
+            except OSError:
+                pass
+            finally:
+                device.close()
+            self.connection_changed.emit(False)
+            time.sleep(1)
+
+
+class ControllerView(QWidget):
+    LOGICAL_W = 440.0
+    LOGICAL_H = 280.0
+
+    COL_BODY_BASE = QColor("#1e2127")
+    COL_BODY_DARK = QColor("#14161a")
+    COL_BODY_HIGHLIGHT = QColor("#353a47")
+    COL_BORDER_SOFT = QColor("#2e343f")
+    COL_BORDER_SHARP = QColor("#444c5b")
+    COL_PAD_WELL = QColor("#121417")
+    COL_ELEMENT_BASE = QColor("#2a2e38")
+    COL_LIGHT_ACTIVE = QColor("#3e4654")
+    COL_TEXT = QColor("#d0d4dc")
+    COL_ACCENT = QColor("#00b7ff")
+
+    COL_TRIANGLE = QColor("#4dff88")
+    COL_CIRCLE = QColor("#ff4d6d")
+    COL_CROSS = QColor("#00b7ff")
+    COL_SQUARE = QColor("#ff8ad8")
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._state = ControllerState()
+        self._led_color: QColor | None = None
+        self.setMinimumSize(440, 280)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Expanding)
+
+    def set_state(self, state: ControllerState) -> None:
+        self._state = state
+        self.update()
+
+    def set_led(self, color: QColor | None) -> None:
+        self._led_color = QColor(color) if color is not None else None
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 0.0 or h <= 0.0:
+            return
+
+        scale = min(w / self.LOGICAL_W, h / self.LOGICAL_H)
+        offset_x = (w - self.LOGICAL_W * scale) * 0.5
+        offset_y = (h - self.LOGICAL_H * scale) * 0.5
+
+        painter.translate(offset_x, offset_y)
+        painter.scale(scale, scale)
+
+        buttons = self._state.buttons
+        led = (QColor(self._led_color) if self._led_color is not None
+               else QColor(self.COL_ACCENT))
+
+        self._draw_triggers_l2_r2(painter, buttons)
+        self._draw_bumpers_l1_r1(painter, buttons)
+        self._draw_body_shell(painter)
+        self._draw_light_bar(painter, led)
+        self._draw_touchpad(painter, buttons)
+        self._draw_share_options_ps(painter, buttons)
+        self._draw_dpad(painter, buttons, self._state.hat)
+        self._draw_face_buttons(painter, buttons)
+        self._draw_analog_stick(
+            painter,
+            center=QPointF(186.0, 178.0),
+            raw_x=self._state.lx,
+            raw_y=self._state.ly,
+            pressed="l3" in buttons,
+        )
+        self._draw_analog_stick(
+            painter,
+            center=QPointF(254.0, 178.0),
+            raw_x=self._state.rx,
+            raw_y=self._state.ry,
+            pressed="r3" in buttons,
+        )
+
+    def _draw_triggers_l2_r2(self, painter: QPainter,
+                            buttons: set[str]) -> None:
+        for side, val, active in (
+            ("l2", self._state.l2, "l2" in buttons),
+            ("r2", self._state.r2, "r2" in buttons),
+        ):
+            ratio = max(0.0, min(1.0, val / 255.0))
+            is_l = side == "l2"
+
+            path = QPainterPath()
+            if is_l:
+                path.moveTo(102.0, 26.0)
+                path.cubicTo(116.0, 26.0, 134.0, 31.0, 138.0, 36.0)
+                path.lineTo(138.0, 48.0)
+                path.cubicTo(134.0, 44.0, 114.0, 41.0, 102.0, 41.0)
+                path.cubicTo(92.0, 41.0, 84.0, 44.0, 80.0, 48.0)
+                path.lineTo(80.0, 38.0)
+                path.cubicTo(84.0, 31.0, 92.0, 26.0, 102.0, 26.0)
+            else:
+                path.moveTo(338.0, 26.0)
+                path.cubicTo(324.0, 26.0, 306.0, 31.0, 302.0, 36.0)
+                path.lineTo(302.0, 48.0)
+                path.cubicTo(306.0, 44.0, 326.0, 41.0, 338.0, 41.0)
+                path.cubicTo(348.0, 41.0, 356.0, 44.0, 360.0, 48.0)
+                path.lineTo(360.0, 38.0)
+                path.cubicTo(356.0, 31.0, 348.0, 26.0, 338.0, 26.0)
+            path.closeSubpath()
+
+            grad = QLinearGradient(0.0, 26.0, 0.0, 48.0)
+            grad.setColorAt(0.0, QColor("#323742"))
+            grad.setColorAt(0.3, QColor("#22252c"))
+            grad.setColorAt(1.0, QColor("#121418"))
+
+            painter.setPen(QPen(self.COL_BORDER_SOFT, 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(path)
+
+            if is_l:
+                bar_rect = QRectF(88.0, 28.0, 28.0, 3.5)
+            else:
+                bar_rect = QRectF(324.0, 28.0, 28.0, 3.5)
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor("#181a20")))
+            painter.drawRoundedRect(bar_rect, 1.5, 1.5)
+
+            if ratio > 0.0:
+                fill_w = max(2.5, bar_rect.width() * ratio)
+                fill_rect = QRectF(
+                    bar_rect.x() if is_l else bar_rect.right() - fill_w,
+                    bar_rect.y(),
+                    fill_w,
+                    bar_rect.height(),
+                )
+                painter.setBrush(QBrush(self.COL_ACCENT if active
+                                        else QColor("#546175")))
+                painter.drawRoundedRect(fill_rect, 1.5, 1.5)
+
+    def _draw_bumpers_l1_r1(self, painter: QPainter,
+                           buttons: set[str]) -> None:
+        for side, active in (("l1", "l1" in buttons), ("r1", "r1" in buttons)):
+            is_l = side == "l1"
+            path = QPainterPath()
+            if is_l:
+                path.moveTo(82.0, 52.0)
+                path.cubicTo(88.0, 33.0, 110.0, 30.0, 142.0, 33.0)
+                path.lineTo(142.0, 44.0)
+                path.cubicTo(116.0, 42.0, 96.0, 45.0, 86.0, 58.0)
+                path.closeSubpath()
+            else:
+                path.moveTo(358.0, 52.0)
+                path.cubicTo(352.0, 33.0, 330.0, 30.0, 298.0, 33.0)
+                path.lineTo(298.0, 44.0)
+                path.cubicTo(324.0, 42.0, 344.0, 45.0, 354.0, 58.0)
+                path.closeSubpath()
+
+            grad = QLinearGradient(0.0, 30.0, 0.0, 58.0)
+            if active:
+                grad.setColorAt(0.0, self.COL_ACCENT.lighter(130))
+                grad.setColorAt(1.0, self.COL_ACCENT.darker(120))
+            else:
+                grad.setColorAt(0.0, QColor("#444b58"))
+                grad.setColorAt(0.4, QColor("#2b3039"))
+                grad.setColorAt(1.0, QColor("#1a1d23"))
+
+            painter.setPen(QPen(QColor("#4e5666") if active
+                                else self.COL_BORDER_SOFT, 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(path)
+
+            painter.setFont(QFont("Sans Serif", 6, QFont.Weight.Bold))
+            painter.setPen(QColor("#ffffff") if active
+                           else QColor("#7a8394"))
+            label_rect = (QRectF(98.0, 34.0, 24.0, 10.0) if is_l
+                          else QRectF(318.0, 34.0, 24.0, 10.0))
+            painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter,
+                             "L1" if is_l else "R1")
+
+    def _draw_body_shell(self, painter: QPainter) -> None:
+        # Silueta tipo DualShock 4: cuerpo ancho con hombros redondeados y
+        # dos empunaduras gruesas que bajan casi verticales.
+        p = QPainterPath()
+        p.moveTo(118.0, 38.0)
+        p.cubicTo(155.0, 31.0, 285.0, 31.0, 322.0, 38.0)
+        p.cubicTo(352.0, 43.0, 376.0, 58.0, 386.0, 84.0)
+        p.cubicTo(396.0, 110.0, 400.0, 150.0, 396.0, 182.0)
+        p.cubicTo(393.0, 214.0, 390.0, 242.0, 376.0, 258.0)
+        p.cubicTo(362.0, 274.0, 336.0, 274.0, 322.0, 256.0)
+        p.cubicTo(310.0, 240.0, 304.0, 218.0, 286.0, 209.0)
+        p.cubicTo(266.0, 200.0, 244.0, 196.0, 220.0, 196.0)
+        p.cubicTo(196.0, 196.0, 174.0, 200.0, 154.0, 209.0)
+        p.cubicTo(136.0, 218.0, 130.0, 240.0, 118.0, 256.0)
+        p.cubicTo(104.0, 274.0, 78.0, 274.0, 64.0, 258.0)
+        p.cubicTo(50.0, 242.0, 47.0, 214.0, 44.0, 182.0)
+        p.cubicTo(40.0, 150.0, 44.0, 110.0, 54.0, 84.0)
+        p.cubicTo(64.0, 58.0, 88.0, 43.0, 118.0, 38.0)
+        p.closeSubpath()
+
+        grad = QLinearGradient(220.0, 31.0, 220.0, 274.0)
+        grad.setColorAt(0.0, self.COL_BODY_HIGHLIGHT)
+        grad.setColorAt(0.18, QColor("#272b35"))
+        grad.setColorAt(0.5, self.COL_BODY_BASE)
+        grad.setColorAt(0.85, QColor("#181a20"))
+        grad.setColorAt(1.0, self.COL_BODY_DARK)
+
+        painter.setPen(QPen(self.COL_BORDER_SHARP, 1.8,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(QBrush(grad))
+        painter.drawPath(p)
+
+        p_inset = QPainterPath()
+        p_inset.moveTo(118.0, 39.5)
+        p_inset.cubicTo(155.0, 32.5, 285.0, 32.5, 322.0, 39.5)
+        p_inset.cubicTo(350.0, 44.5, 372.0, 59.0, 382.0, 84.0)
+        painter.setPen(QPen(QColor(255, 255, 255, 30), 1.2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(p_inset)
+
+        seam_pen = QPen(QColor("#111317"), 1.8)
+        seam_hl = QPen(QColor(255, 255, 255, 12), 1.0)
+
+        for side in (-1, 1):
+            s_path = QPainterPath()
+            cx_start = 220.0 + side * 150.0
+            cx_mid = 220.0 + side * 140.0
+            cx_end = 220.0 + side * 116.0
+            s_path.moveTo(cx_start, 148.0)
+            s_path.cubicTo(cx_start - side * 6, 188.0, cx_mid, 224.0,
+                           cx_end, 246.0)
+            painter.setPen(seam_pen)
+            painter.drawPath(s_path)
+            painter.setPen(seam_hl)
+            painter.drawPath(s_path)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#111317")))
+        spk_points = [
+            (210, 129), (215, 129), (220, 129), (225, 129), (230, 129),
+            (212.5, 132), (217.5, 132), (222.5, 132), (227.5, 132),
+            (215, 135), (220, 135), (225, 135),
+        ]
+        for sx, sy in spk_points:
+            painter.drawEllipse(QPointF(sx, sy), 0.9, 0.9)
+
+    def _draw_light_bar(self, painter: QPainter, led: QColor) -> None:
+        bar_rect = QRectF(168.0, 39.0, 104.0, 7.5)
+        path = QPainterPath()
+        path.addRoundedRect(bar_rect, 3.5, 3.5)
+
+        glow_outer = QColor(led)
+        glow_outer.setAlpha(60)
+        painter.setPen(QPen(glow_outer, 8.0, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        grad = QLinearGradient(168.0, 39.0, 272.0, 39.0)
+        c_core = QColor(led)
+        c_edge = QColor(led).darker(115)
+        grad.setColorAt(0.0, c_edge)
+        grad.setColorAt(0.2, c_core)
+        grad.setColorAt(0.5, QColor(255, 255, 255, 245))
+        grad.setColorAt(0.8, c_core)
+        grad.setColorAt(1.0, c_edge)
+
+        painter.setPen(QPen(QColor(led).lighter(120), 1.2))
+        painter.setBrush(QBrush(grad))
+        painter.drawPath(path)
+
+        spec = QColor(255, 255, 255, 180)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(spec))
+        painter.drawRoundedRect(QRectF(176.0, 40.0, 88.0, 2.0), 1.0, 1.0)
+
+    def _draw_touchpad(self, painter: QPainter, buttons: set[str]) -> None:
+        pressed = "touchpad" in buttons
+        tp_rect = QRectF(150.0, 52.0, 140.0, 64.0)
+
+        path = QPainterPath()
+        path.moveTo(tp_rect.left() + 6.0, tp_rect.top())
+        path.lineTo(tp_rect.right() - 6.0, tp_rect.top())
+        path.quadTo(tp_rect.right(), tp_rect.top(), tp_rect.right(),
+                    tp_rect.top() + 6.0)
+        path.lineTo(tp_rect.right() - 1.0, tp_rect.bottom() - 10.0)
+        path.cubicTo(
+            tp_rect.right() - 16.0,
+            tp_rect.bottom() + 1.5,
+            tp_rect.right() - 38.0,
+            tp_rect.bottom() + 2.5,
+            tp_rect.center().x(),
+            tp_rect.bottom() + 2.5,
+        )
+        path.cubicTo(
+            tp_rect.left() + 38.0,
+            tp_rect.bottom() + 2.5,
+            tp_rect.left() + 16.0,
+            tp_rect.bottom() + 1.5,
+            tp_rect.left() + 1.0,
+            tp_rect.bottom() - 10.0,
+        )
+        path.lineTo(tp_rect.left(), tp_rect.top() + 6.0)
+        path.quadTo(tp_rect.left(), tp_rect.top(), tp_rect.left() + 6.0,
+                    tp_rect.top())
+        path.closeSubpath()
+
+        painter.setPen(QPen(QColor("#101216"), 3.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        tp_grad = QLinearGradient(0.0, tp_rect.top(), 0.0, tp_rect.bottom())
+        if pressed:
+            tp_grad.setColorAt(0.0, QColor("#464e5d"))
+            tp_grad.setColorAt(1.0, QColor("#2a2f3a"))
+        else:
+            tp_grad.setColorAt(0.0, QColor("#2b2f38"))
+            tp_grad.setColorAt(0.2, QColor("#21242a"))
+            tp_grad.setColorAt(1.0, QColor("#181a1f"))
+
+        painter.setPen(QPen(self.COL_ACCENT if pressed else QColor("#444c5a"),
+                            1.2))
+        painter.setBrush(QBrush(tp_grad))
+        painter.drawPath(path)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 25), 1.0))
+        painter.drawLine(
+            QPointF(tp_rect.left() + 8.0, tp_rect.top() + 1.5),
+            QPointF(tp_rect.right() - 8.0, tp_rect.top() + 1.5),
+        )
+
+    def _draw_share_options_ps(self, painter: QPainter,
+                              buttons: set[str]) -> None:
+        share_active = "share" in buttons
+        share_rect = QRectF(130.0, 72.0, 11.0, 20.0)
+        self._draw_pill_button(painter, share_rect, share_active, "share")
+
+        options_active = "options" in buttons
+        options_rect = QRectF(299.0, 72.0, 11.0, 20.0)
+        self._draw_pill_button(painter, options_rect, options_active,
+                               "options")
+
+        ps_active = "ps" in buttons
+        ps_center = QPointF(220.0, 152.0)
+        ps_r = 11.0
+
+        painter.setPen(QPen(QColor("#111317"), 1.8))
+        painter.setBrush(QBrush(QColor("#131519")))
+        painter.drawEllipse(ps_center, ps_r + 1.2, ps_r + 1.2)
+
+        ps_grad = QLinearGradient(ps_center.x(), ps_center.y() - ps_r,
+                                  ps_center.x(), ps_center.y() + ps_r)
+        if ps_active:
+            ps_grad.setColorAt(0.0, self.COL_ACCENT.lighter(120))
+            ps_grad.setColorAt(1.0, self.COL_ACCENT.darker(110))
+        else:
+            ps_grad.setColorAt(0.0, QColor("#353a47"))
+            ps_grad.setColorAt(0.5, QColor("#22252d"))
+            ps_grad.setColorAt(1.0, QColor("#181a20"))
+
+        painter.setPen(QPen(self.COL_ACCENT if ps_active
+                            else QColor("#444c5a"), 1.1))
+        painter.setBrush(QBrush(ps_grad))
+        painter.drawEllipse(ps_center, ps_r, ps_r)
+
+        # "PS" legible en el centro.
+        font = QFont("Sans Serif")
+        font.setPixelSize(10)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor("#000000") if ps_active
+                            else QColor("#ffffff")))
+        painter.drawText(QRectF(ps_center.x() - ps_r, ps_center.y() - ps_r,
+                                ps_r * 2.0, ps_r * 2.0),
+                         Qt.AlignmentFlag.AlignCenter, "PS")
+
+    def _draw_pill_button(self, painter: QPainter, rect: QRectF, active: bool,
+                          kind: str) -> None:
+        pozo = QRectF(rect.x() - 1.0, rect.y() - 1.0, rect.width() + 2.0,
+                      rect.height() + 2.0)
+        painter.setPen(QPen(QColor("#111317"), 1.2))
+        painter.setBrush(QBrush(QColor("#14161a")))
+        painter.drawRoundedRect(pozo, 6.0, 6.0)
+
+        grad = QLinearGradient(rect.x(), rect.y(), rect.x(), rect.bottom())
+        if active:
+            grad.setColorAt(0.0, self.COL_ACCENT)
+            grad.setColorAt(1.0, self.COL_ACCENT.darker(130))
+        else:
+            grad.setColorAt(0.0, QColor("#363c48"))
+            grad.setColorAt(1.0, QColor("#1e2127"))
+
+        painter.setPen(QPen(self.COL_ACCENT if active
+                            else QColor("#4c5464"), 1.1))
+        painter.setBrush(QBrush(grad))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+
+        # Icono minimo, como en el DualShock 4 real.
+        ink = QColor("#0d1014") if active else QColor("#9aa4b5")
+        painter.setPen(QPen(ink, 1.0, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx = rect.center().x()
+        cy = rect.center().y()
+        if kind == "share":
+            for dy in (-3.2, 0.0, 3.2):
+                painter.drawLine(QPointF(cx - 2.2, cy + dy),
+                                 QPointF(cx + 2.2, cy + dy))
+        else:
+            painter.drawLine(QPointF(cx - 2.4, cy - 3.4),
+                             QPointF(cx + 2.4, cy - 3.4))
+            painter.drawLine(QPointF(cx - 2.4, cy + 3.4),
+                             QPointF(cx + 2.4, cy + 3.4))
+
+    def _draw_dpad(self, painter: QPainter, buttons: set[str],
+                   hat: tuple[int, int]) -> None:
+        hx, hy = hat
+        cx, cy = 112.0, 130.0
+        arm_w = 16.0
+        arm_len = 19.0
+        gap = 5.0
+
+        up_active = hy == -1
+        down_active = hy == 1
+        left_active = hx == -1
+        right_active = hx == 1
+
+        arms = [
+            (QRectF(cx - arm_w * 0.5, cy - gap - arm_len, arm_w, arm_len),
+             up_active, "up"),
+            (QRectF(cx - arm_w * 0.5, cy + gap, arm_w, arm_len),
+             down_active, "down"),
+            (QRectF(cx - gap - arm_len, cy - arm_w * 0.5, arm_len, arm_w),
+             left_active, "left"),
+            (QRectF(cx + gap, cy - arm_w * 0.5, arm_len, arm_w),
+             right_active, "right"),
+        ]
+
+        for rect, active, direction in arms:
+            p = QPainterPath()
+            p.addRoundedRect(rect, 3.2, 3.2)
+
+            grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            if active:
+                grad.setColorAt(0.0, self.COL_ACCENT)
+                grad.setColorAt(1.0, self.COL_ACCENT.darker(130))
+            else:
+                grad.setColorAt(0.0, QColor("#353a47"))
+                grad.setColorAt(0.5, QColor("#242831"))
+                grad.setColorAt(1.0, QColor("#181a20"))
+
+            painter.setPen(QPen(self.COL_ACCENT if active
+                                else QColor("#444d5c"), 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(p)
+
+            chev = QPainterPath()
+            if direction == "up":
+                chev.moveTo(rect.center().x() - 3.5, rect.center().y() + 1.2)
+                chev.lineTo(rect.center().x(), rect.center().y() - 2.5)
+                chev.lineTo(rect.center().x() + 3.5, rect.center().y() + 1.2)
+            elif direction == "down":
+                chev.moveTo(rect.center().x() - 3.5, rect.center().y() - 1.2)
+                chev.lineTo(rect.center().x(), rect.center().y() + 2.5)
+                chev.lineTo(rect.center().x() + 3.5, rect.center().y() - 1.2)
+            elif direction == "left":
+                chev.moveTo(rect.center().x() + 1.2, rect.center().y() - 3.5)
+                chev.lineTo(rect.center().x() - 2.5, rect.center().y())
+                chev.lineTo(rect.center().x() + 1.2, rect.center().y() + 3.5)
+            else:
+                chev.moveTo(rect.center().x() - 1.2, rect.center().y() - 3.5)
+                chev.lineTo(rect.center().x() + 2.5, rect.center().y())
+                chev.lineTo(rect.center().x() - 1.2, rect.center().y() + 3.5)
+
+            painter.setPen(
+                QPen(
+                    QColor("#ffffff") if active else QColor("#545d6e"),
+                    1.7,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(chev)
+
+        painter.setPen(QPen(QColor("#1a1d24"), 1.2))
+        painter.setBrush(QBrush(QColor("#1e2229")))
+        painter.drawRoundedRect(
+            QRectF(cx - gap + 0.3, cy - gap + 0.3, gap * 2.0 - 0.6,
+                   gap * 2.0 - 0.6), 1.5, 1.5)
+
+    def _draw_face_buttons(self, painter: QPainter,
+                           buttons: set[str]) -> None:
+        cx, cy = 328.0, 130.0
+        dist = 23.0
+        radius = 12.0
+
+        specs = [
+            ("triangle", QPointF(cx, cy - dist), self.COL_TRIANGLE),
+            ("circle", QPointF(cx + dist, cy), self.COL_CIRCLE),
+            ("cross", QPointF(cx, cy + dist), self.COL_CROSS),
+            ("square", QPointF(cx - dist, cy), self.COL_SQUARE),
+        ]
+
+        for name, pos, symbol_col in specs:
+            pressed = name in buttons
+
+            painter.setPen(QPen(QColor("#101216"), 1.3))
+            painter.setBrush(QBrush(QColor("#121418")))
+            painter.drawEllipse(pos, radius + 0.8, radius + 0.8)
+
+            grad = QRadialGradient(pos.x() - 2.0, pos.y() - 2.0,
+                                   radius * 1.2)
+            if pressed:
+                grad.setColorAt(0.0, symbol_col)
+                grad.setColorAt(1.0, symbol_col.darker(150))
+            else:
+                grad.setColorAt(0.0, QColor("#3c4252"))
+                grad.setColorAt(0.4, QColor("#22262f"))
+                grad.setColorAt(1.0, QColor("#16181e"))
+
+            painter.setPen(QPen(symbol_col if pressed
+                                else QColor("#4c5466"), 1.1))
+            painter.setBrush(QBrush(grad))
+            painter.drawEllipse(pos, radius, radius)
+
+            if not pressed:
+                hl_rect = QRectF(pos.x() - radius + 1.2,
+                                 pos.y() - radius + 1.2,
+                                 radius * 2.0 - 2.4, radius * 2.0 - 2.4)
+                painter.setPen(QPen(QColor(255, 255, 255, 22), 0.8))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawArc(hl_rect, 45 * 16, 180 * 16)
+
+            glyph_col = QColor("#0d1014") if pressed else symbol_col
+            self._draw_symbol(painter, name, pos, glyph_col)
+
+    def _draw_symbol(self, painter: QPainter, name: str, pos: QPointF,
+                     color: QColor) -> None:
+        painter.save()
+        painter.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if name == "triangle":
+            r = 5.8
+            p = QPainterPath()
+            p.moveTo(pos.x(), pos.y() - r)
+            p.lineTo(pos.x() + r * 0.95, pos.y() + r * 0.7)
+            p.lineTo(pos.x() - r * 0.95, pos.y() + r * 0.7)
+            p.closeSubpath()
+            painter.drawPath(p)
+        elif name == "circle":
+            painter.drawEllipse(pos, 5.2, 5.2)
+        elif name == "cross":
+            d = 4.4
+            painter.drawLine(QPointF(pos.x() - d, pos.y() - d),
+                             QPointF(pos.x() + d, pos.y() + d))
+            painter.drawLine(QPointF(pos.x() + d, pos.y() - d),
+                             QPointF(pos.x() - d, pos.y() + d))
+        elif name == "square":
+            s = 4.6
+            painter.drawRect(QRectF(pos.x() - s, pos.y() - s, s * 2.0,
+                                    s * 2.0))
+
+        painter.restore()
+
+    def _draw_analog_stick(self, painter: QPainter, center: QPointF,
+                          raw_x: int, raw_y: int, pressed: bool) -> None:
+        well_r = 24.0
+        cap_r = 16.0
+        max_offset = 8.0
+
+        painter.setPen(QPen(QColor("#111317"), 1.8))
+        well_grad = QRadialGradient(center, well_r)
+        well_grad.setColorAt(0.0, QColor("#0c0e12"))
+        well_grad.setColorAt(0.7, QColor("#181a20"))
+        well_grad.setColorAt(1.0, QColor("#2d333f"))
+        painter.setBrush(QBrush(well_grad))
+        painter.drawEllipse(center, well_r, well_r)
+
+        nx = (max(0, min(255, raw_x)) - 128.0) / 127.0
+        ny = (max(0, min(255, raw_y)) - 128.0) / 127.0
+        mag = math.hypot(nx, ny)
+        if mag > 1.0:
+            nx /= mag
+            ny /= mag
+
+        dx = nx * max_offset
+        dy = ny * max_offset
+        cap_center = QPointF(center.x() + dx, center.y() + dy)
+
+        painter.setPen(QPen(QColor("#121418"), 8.5, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.drawLine(center, cap_center)
+        painter.setPen(QPen(QColor("#2d333f"), 6.5, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.drawLine(center, cap_center)
+
+        cap_grad = QRadialGradient(cap_center.x() - 3.0,
+                                   cap_center.y() - 3.0, cap_r * 1.3)
+        if pressed:
+            cap_grad.setColorAt(0.0, self.COL_ACCENT.lighter(130))
+            cap_grad.setColorAt(1.0, self.COL_ACCENT.darker(120))
+        else:
+            cap_grad.setColorAt(0.0, QColor("#3f4553"))
+            cap_grad.setColorAt(0.4, QColor("#22252c"))
+            cap_grad.setColorAt(1.0, QColor("#121418"))
+
+        painter.setPen(QPen(self.COL_ACCENT if pressed
+                            else QColor("#464e5d"), 1.3))
+        painter.setBrush(QBrush(cap_grad))
+        painter.drawEllipse(cap_center, cap_r, cap_r)
+
+        painter.setPen(QPen(QColor("#14161a"), 1.1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(cap_center, cap_r - 1.8, cap_r - 1.8)
+
+        inner_grad = QRadialGradient(cap_center, cap_r * 0.6)
+        inner_grad.setColorAt(0.0, QColor("#111317"))
+        inner_grad.setColorAt(1.0, QColor("#21252d"))
+        painter.setPen(QPen(QColor("#2b303b"), 1.1))
+        painter.setBrush(QBrush(inner_grad))
+        painter.drawEllipse(cap_center, cap_r * 0.6, cap_r * 0.6)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#353a47")))
+        dot_r = 1.0
+        dist_dot = cap_r * 0.78
+        for angle in (0, 90, 180, 270):
+            rad = math.radians(angle)
+            px = cap_center.x() + dist_dot * math.cos(rad)
+            py = cap_center.y() + dist_dot * math.sin(rad)
+            painter.drawEllipse(QPointF(px, py), dot_r, dot_r)

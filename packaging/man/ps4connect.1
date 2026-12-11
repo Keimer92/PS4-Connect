@@ -1,0 +1,63 @@
+.TH PS4CONNECT 1 "9 de diciembre de 2026" "PS4 Connect 0.1.0" "Manual del usuario"
+.SH NOMBRE
+ps4connect \- conexion automatica y puente HID para mandos PS4 o clones
+.SH SINOPSIS
+.B ps4connect
+[\fIcomando\fR] [\fIopciones\fR]
+.SH DESCRIPCION
+.B ps4connect
+mantiene conectado un mando PS4 o un clon de DualShock 4 y lo expone como
+gamepad virtual en Linux mediante \fBuinput\fR.
+Algunos clones abren el canal HID antes de que el enlace Bluetooth este
+cifrado; el kernel lo rechaza y el mando se desconecta. El puente abre los
+canales desde el PC una vez cifrado el enlace.
+.SH COMANDOS
+.TP
+.B menu
+Menu interactivo de texto (por defecto en una terminal).
+.TP
+.B install
+Instala y activa el servicio de usuario, el lanzador y el ajuste de BlueZ.
+.TP
+.B uninstall
+Detiene y elimina el servicio.
+.TP
+.B status
+Muestra el estado del servicio, del mando y del LED configurado.
+.TP
+.B diagnose
+Genera un informe de diagnostico.
+.TP
+.B test
+Comprueba el mando. Con el servicio activo solo observa: no lo detiene
+(detenerlo cerraria la sesion HID y el clon se desconectaria).
+.TP
+.B pair
+Re-empareja el mando (debe estar en modo Share+PS).
+.TP
+.B "led COLOR"
+Guarda el color del LED (\fIRRGGBB\fR o \fIauto\fR).
+.TP
+.B daemon
+Ejecuta el puente en primer plano (lo usa el servicio).
+.SH ARCHIVOS
+.TP
+.I ~/.config/ps4-connect/config
+Configuracion, por ejemplo \fBled = 0000FF\fR.
+.TP
+.I ~/.local/state/ps4-connect/auto.log
+Registro de emparejamiento.
+.TP
+.I /etc/bluetooth/input.conf
+Debe contener \fBUserspaceHID=false\fR (lo aplica el instalador).
+.SH EJEMPLO
+.PP
+.nf
+ps4connect install
+ps4connect led 0000FF
+ps4connect status
+.fi
+.SH AUTOR
+Keimer.
+.SH LICENCIA
+GPL-3.0-or-later.
