@@ -71,10 +71,17 @@ class XboxDetectTests(unittest.TestCase):
     def test_preload_configured(self):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / "psx-connect.conf"
+            dracut = Path(tmp) / "dracut.conf"
             conf.write_text("uinput\n# xpad\n")
-            self.assertFalse(xbox.preload_configured((conf,)))
+            dracut.write_text('force_drivers+=" xpad "\n')
+            self.assertFalse(xbox.preload_configured((conf,), (dracut,)))
             conf.write_text("uinput\nxpad\n")
-            self.assertTrue(xbox.preload_configured((conf,)))
+            self.assertTrue(xbox.preload_configured((conf,), (dracut,)))
+            dracut.write_text('force_drivers+=" uinput "\n')
+            self.assertFalse(xbox.preload_configured((conf,), (dracut,)))
+            dracut.write_text(
+                'force_drivers+=" uinput xpad "\n')
+            self.assertTrue(xbox.preload_configured((conf,), (dracut,)))
 
     def test_xpad_loaded(self):
         with tempfile.TemporaryDirectory() as tmp:

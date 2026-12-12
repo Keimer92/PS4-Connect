@@ -21,6 +21,7 @@ def _quote(arg: str) -> str:
 
 
 MODULES_LOAD_FILE = Path("/etc/modules-load.d/psx-connect.conf")
+DRACUT_FILE = Path("/etc/dracut.conf.d/psx-connect.conf")
 
 
 def userspacehid_ok(path: Path | None = None) -> bool:
@@ -35,12 +36,31 @@ def userspacehid_ok(path: Path | None = None) -> bool:
     return False
 
 
-def xpad_preload_ok(path: Path | None = None) -> bool:
-    """True si modules-load.d ya pide cargar xpad al arrancar."""
+def xpad_preload_ok(path: Path | None = None,
+                    dracut: Path | None = None) -> bool:
+    """True si xpad se carga al arrancar, incluido el initramfs.
+
+    La precarga en modules-load.d llega despues de que el kernel enumera el
+    USB; por eso ademas se pide a dracut que cargue xpad desde el initramfs,
+    antes del primer enchufe de los clones.
+    """
     target = path or MODULES_LOAD_FILE
     try:
         for line in target.read_text(encoding="utf-8").splitlines():
             if line.split("#", 1)[0].strip() == "xpad":
+                break
+        else:
+            return False
+    except OSError:
+        return False
+    dracut_file = dracut or DRACUT_FILE
+    try:
+        for line in dracut_file.read_text(encoding="utf-8").splitlines():
+            code = line.split("#", 1)[0].strip()
+            if not code.startswith("force_drivers"):
+                continue
+            _, _, value = code.partition("=")
+            if "xpad" in value.split():
                 return True
     except OSError:
         return False
@@ -56,8 +76,10 @@ def apply_userspacehid() -> bool:
     """Ajusta UserspaceHID=false y precarga xpad (acciones que necesitan root).
 
     Ambas se hacen en una sola peticion de permisos. Si UserspaceHID ya esta
-    bien solo se toca modules-load.d (sin reiniciar Bluetooth, que
-    desconectaria el mando).
+    bien solo se toca la precarga de xpad (sin reiniciar Bluetooth, que
+    desconectaria el mando). La precarga incluye el initramfs: cargar xpad en
+    modules-load.d llega tarde y algunos clones se quedan sin datos hasta que
+    se reconectan.
     """
     need_hid = not userspacehid_ok()
     need_xpad = not xpad_preload_ok()
@@ -95,6 +117,15 @@ mkdir -p "$(dirname "$mods")"
 touch "$mods"
 if ! grep -qx 'xpad' "$mods"; then
     echo xpad >> "$mods"
+fi
+initrd=/etc/dracut.conf.d/psx-connect.conf
+mkdir -p "$(dirname "$initrd")"
+if [ ! -f "$initrd" ]; then
+    printf '%s\\n' 'force_drivers+=" xpad "' \\
+        'install_items+=" /etc/modules-load.d/psx-connect.conf "' > "$initrd"
+fi
+if command -v dracut >/dev/null 2>&1; then
+    dracut -f >/dev/null 2>&1 || true
 fi
 modprobe xpad 2>/dev/null || true
 if [ "$changed_hid" = 1 ]; then

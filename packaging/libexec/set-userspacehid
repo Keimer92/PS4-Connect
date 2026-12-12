@@ -34,6 +34,20 @@ if [ "$mode" = apply ]; then
 	mkdir -p "$(dirname "$mods")"
 	touch "$mods"
 	grep -qx 'xpad' "$mods" || echo xpad >>"$mods"
+	# Y lo carga en el initramfs: modules-load.d llega despues de que el
+	# kernel enumera el USB y algunos clones quedan sin datos hasta
+	# reconectarlos.
+	initrd=/etc/dracut.conf.d/psx-connect.conf
+	mkdir -p "$(dirname "$initrd")"
+	if ! grep -q 'force_drivers' "$initrd" 2>/dev/null; then
+		printf '%s\n' \
+			'force_drivers+=" xpad "' \
+			'install_items+=" /etc/modules-load.d/psx-connect.conf "' \
+			>"$initrd"
+	fi
+	if command -v dracut >/dev/null 2>&1; then
+		dracut -f >/dev/null 2>&1 || true
+	fi
 	modprobe xpad 2>/dev/null || true
 fi
 

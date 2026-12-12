@@ -29,6 +29,27 @@ class UserspaceHidTests(unittest.TestCase):
         self.assertFalse(service.userspacehid_ok(self._conf("[General]\n")))
 
 
+class XpadPreloadTests(unittest.TestCase):
+    def test_requires_modules_load_and_dracut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = Path(tmp) / "mods.conf"
+            dracut = Path(tmp) / "dracut.conf"
+            mods.write_text("uinput\nxpad\n")
+            self.assertFalse(service.xpad_preload_ok(mods, dracut))
+            dracut.write_text(
+                'force_drivers+=" xpad "\n'
+                'install_items+=" /etc/modules-load.d/psx-connect.conf "\n')
+            self.assertTrue(service.xpad_preload_ok(mods, dracut))
+
+    def test_commented_xpad_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = Path(tmp) / "mods.conf"
+            dracut = Path(tmp) / "dracut.conf"
+            mods.write_text("uinput\n# xpad\n")
+            dracut.write_text('force_drivers+=" xpad "\n')
+            self.assertFalse(service.xpad_preload_ok(mods, dracut))
+
+
 class UnitTests(unittest.TestCase):
     def test_unit_content(self):
         content = service.unit_content()

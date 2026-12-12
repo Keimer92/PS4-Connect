@@ -26,6 +26,12 @@ MODULES_LOAD_FILES = (
     Path("/usr/lib/modules-load.d/psx-connect.conf"),
 )
 
+# Configuracion de dracut que carga xpad en el initramfs. Es la unica forma
+# fiable de que el driver exista antes de que el kernel enumere el USB.
+DRACUT_FILES = (
+    Path("/etc/dracut.conf.d/psx-connect.conf"),
+)
+
 # "Microsoft X-Box 360 pad", "Xbox Wireless Controller", "Xbox One pad"...
 XBOX_NAME_RE = re.compile(r"xbox|x-box", re.I)
 
@@ -167,18 +173,47 @@ def xpad_loaded() -> bool:
     return XPAD_MODULE.exists()
 
 
-def preload_configured(files: tuple[Path, ...] = MODULES_LOAD_FILES) -> bool:
-    """True si algun modules-load.d pide cargar xpad al arrancar."""
-    for path in files:
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for line in lines.splitlines():
-            line = line.split("#", 1)[0].strip()
-            if line == "xpad":
-                return True
+def _loads_xpad(path: Path) -> bool:
+    """True si el fichero modules-load.d pide xpad."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in lines.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line == "xpad":
+            return True
     return False
+
+
+def _dracut_loads_xpad(path: Path) -> bool:
+    """True si un fichero de dracut fuerza xpad en el initramfs."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in lines.splitlines():
+        code = line.split("#", 1)[0].strip()
+        if not code.startswith("force_drivers"):
+            continue
+        _, _, value = code.partition("=")
+        if "xpad" in value.split():
+            return True
+    return False
+
+
+def preload_configured(files: tuple[Path, ...] = MODULES_LOAD_FILES,
+                       dracut_files: tuple[Path, ...] = DRACUT_FILES) -> bool:
+    """True si xpad se carga al arrancar, incluido el initramfs.
+
+    Precargarlo solo con modules-load.d no basta: ese servicio corre despues
+    de que el USB enumere los mandos. En el initramfs (dracut) xpad ya esta
+    cargado cuando el clon se enchufa, que es cuando necesita la
+    inicializacion de Xbox.
+    """
+    if not any(_loads_xpad(path) for path in files):
+        return False
+    return any(_dracut_loads_xpad(path) for path in dracut_files)
 
 
 def status_items() -> list[tuple[str, str, bool | None]]:
@@ -194,6 +229,7 @@ def status_items() -> list[tuple[str, str, bool | None]]:
         ("Soporte Xbox", "xpad cargado" if loaded else "xpad no cargado",
          loaded),
         ("Precarga al arrancar",
-         "Configurada" if configured else "No configurada", configured),
+         "Initramfs + modules-load" if configured else "No configurada",
+         configured),
         ("Mandos Xbox", names, bool(devices)),
     ]

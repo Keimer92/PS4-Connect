@@ -22,7 +22,7 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 ## Estado actual
 
 - Fases 1-3 hechas: paquete Python + CLI + tests, RPM con udev/polkit, GUI Qt.
-- 98 tests (`python3 -m unittest discover -s tests`).
+- 100 tests (`python3 -m unittest discover -s tests`).
 - Instalado en el sistema del autor con `pip install --user .` y servicio de
   usuario `psx-connect.service`.
 - El RPM se genera en `rpmbuild/RPMS/noarch/psx-connect-*.rpm`.
@@ -77,10 +77,17 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 - `UserspaceHID=false` en `/etc/bluetooth/input.conf` (unica accion con root,
   via helper polkit `/usr/libexec/psx-connect/set-userspacehid`).
 - Regla udev con `TAG+="uaccess"` para `/dev/uinput` y modulo `uinput`.
-  `packaging/modules-load.d/psx-connect.conf` carga ademas `xpad`: los
-  clones Xbox se anuncian como `045e:028e` y, si el driver no responde en
-  el primer enchufe, el firmware se reenumera como `054c:0268` (Sony PS3)
-  y deja de funcionar en los emuladores hasta reconectarlo. `psxconnect.xbox`
+  `packaging/modules-load.d/psx-connect.conf` carga `xpad` y
+  `packaging/dracut/psx-connect.conf` lo fuerza en el initramfs. Los clones
+  Xbox se anuncian como `045e:028e` y, si el driver no esta cargado cuando
+  se enumeran, o se reenumeran como `054c:0268` (Sony PS3) o quedan
+  "detectados" pero sin enviar datos hasta reconectarlos. Basta con que
+  `xpad` falte en el primer enchufe para que el clon quede mal inicializado;
+  recargar el driver o reautorizar el USB **no** lo recupera, solo un ciclo
+  de alimentacion real o reconectar el cable. `modules-load.d` corre despues
+  del USB, por eso la precarga que de verdad funciona es la del initramfs
+  (`force_drivers+=" xpad "`): al cambiar esa configuracion hay que
+  regenerar con `dracut -f` (lo hacen el RPM y el helper polkit). `psxconnect.xbox`
   detecta esos mandos y `psxconnect xbox` / `status` / `diagnose` muestran
   el estado. La aplicacion no intercepta Xbox: el puente HID es solo DS4.
   En la GUI cada mando Xbox real (nodo `/dev/input/eventN` de

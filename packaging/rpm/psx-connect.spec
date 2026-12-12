@@ -7,7 +7,7 @@
 
 Name:           psx-connect
 Version:        0.1.0
-Release:        7%{?dist}
+Release:        8%{?dist}
 Summary:        Conexion automatica y puente HID para mandos PS4 y Xbox
 
 License:        GPL-3.0-or-later
@@ -63,6 +63,8 @@ install -Dpm644 packaging/udev/70-psx-connect.rules \
     "%{buildroot}%{_udevrulesdir}/70-psx-connect.rules"
 install -Dpm644 packaging/modules-load.d/psx-connect.conf \
     "%{buildroot}%{_modulesloaddir}/psx-connect.conf"
+install -Dpm644 packaging/dracut/psx-connect.conf \
+    "%{buildroot}%{_sysconfdir}/dracut.conf.d/psx-connect.conf"
 install -Dpm644 packaging/polkit/org.psxconnect.policy \
     "%{buildroot}%{_datadir}/polkit-1/actions/org.psxconnect.policy"
 install -Dpm755 packaging/libexec/set-userspacehid \
@@ -90,6 +92,12 @@ if [ -x /usr/bin/udevadm ]; then
     /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || :
 fi
 
+%posttrans
+# Regenera el initramfs para que xpad se cargue antes del USB.
+if command -v dracut >/dev/null 2>&1; then
+    dracut -f >/dev/null 2>&1 || :
+fi
+
 %files
 %license LICENSE
 %doc README.md
@@ -98,6 +106,7 @@ fi
 %{_userunitdir}/psx-connect.service
 %{_udevrulesdir}/70-psx-connect.rules
 %{_modulesloaddir}/psx-connect.conf
+%{_sysconfdir}/dracut.conf.d/psx-connect.conf
 %{_datadir}/polkit-1/actions/org.psxconnect.policy
 %{_libexecdir}/psx-connect/set-userspacehid
 %{_datadir}/applications/psx-connect.desktop
@@ -107,6 +116,9 @@ fi
 %{_mandir}/man1/psxconnect.1*
 
 %changelog
+* Fri Dec 11 2026 Keimer <keimer@localhost> - 0.1.0-8
+- Carga xpad desde el initramfs (dracut) para que los clones Xbox
+  respondan en el primer arranque sin reconectar.
 * Thu Dec 10 2026 Keimer <keimer@localhost> - 0.1.0-7
 - Vista dibujado del mando Xbox redibujada.
 - Activacion automatica de la pestaña al tocar un boton, D-pad o trigger.

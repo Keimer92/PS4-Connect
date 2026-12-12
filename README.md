@@ -9,10 +9,12 @@ gamepad virtual (`uinput`). También mantiene el emparejamiento del clon y
 permite configurar el color del LED.
 
 Para los mandos Xbox (que gestiona el driver `xpad` del kernel) la aplicación
-los detecta, los muestra en el estado y precarga `xpad` al arrancar. Así se
-evita el fallo típico de muchos clones: si `xpad` no responde a tiempo en el
-primer enchufe, el firmware se reenumera como mando PlayStation y deja de
-funcionar en los emuladores hasta reconectarlo.
+los detecta, los muestra en el estado y precarga `xpad` **desde el initramfs**
+(dracut), antes de que el kernel enumere el USB. Así se evita el fallo típico
+de muchos clones: si `xpad` no está cargado en el primer enchufe, el firmware
+o se reenumera como mando PlayStation o queda «detectado» pero sin enviar
+datos hasta reconectarlo. Cargarlo solo en `modules-load.d` llega tarde;
+el initramfs sí llega antes.
 
 En la GUI cada mando Xbox aparece como su propia pestaña «Xbox Controller N»,
 con el dibujo de un mando Xbox y el mismo seguimiento que los PS4: mapeado de
@@ -35,7 +37,9 @@ psxconnect install
 escritorio, el autoarranque de la GUI en la bandeja
 (`~/.config/autostart/psx-connect.desktop`) y aplica una vez
 `UserspaceHID=false` en `/etc/bluetooth/input.conf` (pide contraseña con
-`pkexec`).
+`pkexec`). También deja `xpad` precargado en el initramfs
+(`/etc/dracut.conf.d/psx-connect.conf` + `dracut -f`) para que los clones Xbox
+funcionen en el primer arranque sin reconectarlos.
 
 Requisitos: BlueZ, `python3-evdev` y un `/dev/uinput` accesible por el usuario.
 
@@ -118,8 +122,9 @@ systemctl --user enable --now psx-connect.service
 
 Tras instalar el RPM, `psxconnect install` solo activa el servicio (la unidad
 ya está en el sistema) y, si hace falta, aplica `UserspaceHID=false` mediante
-polkit. Para desplegar un usuario de sesión con `uinput` accesible, la regla
-udev añade `uaccess` a `/dev/uinput`.
+polkit. El RPM regenera el initramfs en la instalación para que `xpad` se
+cargue antes que el USB. Para desplegar un usuario de sesión con `uinput`
+accesible, la regla udev añade `uaccess` a `/dev/uinput`.
 
 ## Desarrollo
 
