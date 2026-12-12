@@ -396,78 +396,147 @@ class ControllerView(QWidget):
         self._draw_xbox_center(painter, buttons, led)
 
     def _draw_xbox_shell(self, painter: QPainter) -> None:
+        # Silueta inspirada en un mando Xbox: hombros anchos, asas ergonomicas
+        # que bajan hacia afuera y hueco inferior central.
         body = QPainterPath()
-        body.moveTo(220.0, 96.0)
-        body.cubicTo(270.0, 94.0, 310.0, 92.0, 332.0, 104.0)
-        body.cubicTo(360.0, 118.0, 372.0, 150.0, 362.0, 184.0)
-        body.cubicTo(354.0, 212.0, 336.0, 226.0, 318.0, 216.0)
-        body.cubicTo(304.0, 208.0, 298.0, 190.0, 284.0, 180.0)
-        body.cubicTo(268.0, 170.0, 250.0, 170.0, 220.0, 170.0)
-        body.cubicTo(190.0, 170.0, 172.0, 170.0, 156.0, 180.0)
-        body.cubicTo(142.0, 190.0, 136.0, 208.0, 122.0, 216.0)
-        body.cubicTo(104.0, 226.0, 86.0, 212.0, 78.0, 184.0)
-        body.cubicTo(68.0, 150.0, 80.0, 118.0, 108.0, 104.0)
-        body.cubicTo(130.0, 92.0, 170.0, 94.0, 220.0, 96.0)
+        body.moveTo(220.0, 70.0)
+        body.cubicTo(270.0, 70.0, 314.0, 74.0, 344.0, 92.0)
+        body.cubicTo(372.0, 108.0, 392.0, 134.0, 392.0, 164.0)
+        body.cubicTo(392.0, 196.0, 382.0, 228.0, 360.0, 248.0)
+        body.cubicTo(344.0, 262.0, 322.0, 266.0, 304.0, 252.0)
+        body.cubicTo(286.0, 238.0, 278.0, 214.0, 262.0, 202.0)
+        body.cubicTo(248.0, 192.0, 236.0, 188.0, 220.0, 188.0)
+        body.cubicTo(204.0, 188.0, 192.0, 192.0, 178.0, 202.0)
+        body.cubicTo(162.0, 214.0, 154.0, 238.0, 136.0, 252.0)
+        body.cubicTo(118.0, 266.0, 96.0, 262.0, 80.0, 248.0)
+        body.cubicTo(58.0, 228.0, 48.0, 196.0, 48.0, 164.0)
+        body.cubicTo(48.0, 134.0, 68.0, 108.0, 96.0, 92.0)
+        body.cubicTo(126.0, 74.0, 170.0, 70.0, 220.0, 70.0)
         body.closeSubpath()
 
         painter.save()
-        painter.translate(0.0, 5.0)
+        painter.translate(0.0, 6.0)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor(0, 0, 0, 70)))
+        painter.setBrush(QBrush(QColor(0, 0, 0, 75)))
         painter.drawPath(body)
         painter.restore()
 
-        grad = QLinearGradient(0.0, 92.0, 0.0, 228.0)
-        grad.setColorAt(0.0, QColor("#343b48"))
-        grad.setColorAt(0.35, QColor("#20252e"))
-        grad.setColorAt(1.0, QColor("#0d0f13"))
+        grad = QLinearGradient(0.0, 70.0, 0.0, 270.0)
+        grad.setColorAt(0.0, QColor("#4a4f57"))
+        grad.setColorAt(0.18, QColor("#2f343b"))
+        grad.setColorAt(0.55, QColor("#1d2026"))
+        grad.setColorAt(1.0, QColor("#111318"))
         painter.setBrush(QBrush(grad))
-        painter.setPen(QPen(QColor("#3d4657"), 2.4))
+        painter.setPen(QPen(QColor("#5a606a"), 2.2))
         painter.drawPath(body)
 
+        # Cara superior (domo central) para dar volumen tipo Xbox.
+        face = QPainterPath()
+        face.moveTo(220.0, 82.0)
+        face.cubicTo(262.0, 82.0, 300.0, 88.0, 324.0, 104.0)
+        face.cubicTo(346.0, 118.0, 356.0, 140.0, 352.0, 164.0)
+        face.cubicTo(348.0, 184.0, 334.0, 194.0, 314.0, 188.0)
+        face.cubicTo(294.0, 182.0, 280.0, 168.0, 258.0, 162.0)
+        face.cubicTo(246.0, 158.0, 234.0, 156.0, 220.0, 156.0)
+        face.cubicTo(206.0, 156.0, 194.0, 158.0, 182.0, 162.0)
+        face.cubicTo(160.0, 168.0, 146.0, 182.0, 126.0, 188.0)
+        face.cubicTo(106.0, 194.0, 92.0, 184.0, 88.0, 164.0)
+        face.cubicTo(84.0, 140.0, 94.0, 118.0, 116.0, 104.0)
+        face.cubicTo(140.0, 88.0, 178.0, 82.0, 220.0, 82.0)
+        face.closeSubpath()
+        face_grad = QLinearGradient(0.0, 82.0, 0.0, 196.0)
+        face_grad.setColorAt(0.0, QColor(255, 255, 255, 16))
+        face_grad.setColorAt(1.0, QColor(0, 0, 0, 18))
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.2))
+        painter.setBrush(QBrush(face_grad))
+        painter.drawPath(face)
+
+        # Brillo superior.
         highlight = QPainterPath()
-        highlight.moveTo(118.0, 108.0)
-        highlight.cubicTo(158.0, 97.0, 190.0, 99.0, 220.0, 99.0)
-        highlight.cubicTo(250.0, 99.0, 282.0, 97.0, 322.0, 108.0)
+        highlight.moveTo(118.0, 92.0)
+        highlight.cubicTo(156.0, 78.0, 188.0, 76.0, 220.0, 76.0)
+        highlight.cubicTo(252.0, 76.0, 284.0, 78.0, 322.0, 92.0)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255, 24), 2.0))
+        painter.setPen(QPen(QColor(255, 255, 255, 42), 1.8))
         painter.drawPath(highlight)
 
     def _draw_xbox_triggers(self, painter: QPainter,
                             buttons: set[str]) -> None:
-        for name, x, label, color in (
-            ("l2", 84.0, "LT", QColor("#2f7bff")),
-            ("r2", 300.0, "RT", QColor("#30a46c")),
-        ):
+        # Gatillos LT/RT detras de los hombros.
+        for name, side in (("l2", -1), ("r2", 1)):
             value = self._state.l2 if name == "l2" else self._state.r2
             ratio = max(0.0, min(1.0, value / 255.0))
-            rect = QRectF(x, 46.0, 56.0, 24.0)
-            painter.setPen(QPen(QColor("#3a4150"), 1.5))
-            painter.setBrush(QBrush(QColor("#15171c")))
-            painter.drawRoundedRect(rect, 8.0, 8.0)
+            cx = 220.0 + side * 112.0
+            path = QPainterPath()
+            if side < 0:
+                path.moveTo(cx - 28.0, 58.0)
+                path.cubicTo(cx - 10.0, 46.0, cx + 18.0, 46.0, cx + 34.0, 56.0)
+                path.lineTo(cx + 30.0, 78.0)
+                path.cubicTo(cx + 14.0, 70.0, cx - 8.0, 70.0, cx - 24.0, 80.0)
+                path.closeSubpath()
+            else:
+                path.moveTo(cx + 28.0, 58.0)
+                path.cubicTo(cx + 10.0, 46.0, cx - 18.0, 46.0, cx - 34.0, 56.0)
+                path.lineTo(cx - 30.0, 78.0)
+                path.cubicTo(cx - 14.0, 70.0, cx + 8.0, 70.0, cx + 24.0, 80.0)
+                path.closeSubpath()
+            grad = QLinearGradient(0.0, 46.0, 0.0, 82.0)
+            grad.setColorAt(0.0, QColor("#3a3f48"))
+            grad.setColorAt(1.0, QColor("#15171c"))
+            painter.setPen(QPen(QColor("#5a606a"), 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(path)
             if ratio > 0.0:
-                inner = QRectF(rect.x() + 2.0, rect.y() + 2.0,
-                               (rect.width() - 4.0) * ratio,
-                               rect.height() - 4.0)
+                painter.save()
+                painter.setClipPath(path)
+                fill = QColor("#7fd48a") if name == "r2" else QColor("#7fb0ff")
+                fill.setAlpha(170)
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(color))
-                painter.drawRoundedRect(inner, 6.0, 6.0)
-            painter.setPen(QPen(QColor("#c9d1e0")))
-            painter.setFont(QFont("Sans", 9, QFont.Weight.Bold))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+                painter.setBrush(QBrush(fill))
+                # Se llena desde abajo (presionado) hacia arriba.
+                h = 36.0 * ratio
+                painter.drawRect(QRectF(cx - 40.0, 82.0 - h, 80.0, h))
+                painter.restore()
+            painter.setPen(QPen(QColor("#d0d5de")))
+            painter.setFont(QFont("Sans", 7, QFont.Weight.Bold))
+            painter.drawText(QRectF(cx - 18.0, 56.0, 36.0, 14.0),
+                             Qt.AlignmentFlag.AlignCenter,
+                             "LT" if name == "l2" else "RT")
 
-        for name, x, label in (("l1", 104.0, "LB"), ("r1", 280.0, "RB")):
+        # Bumpers LB/RB sobre el hombro.
+        for name, side in (("l1", -1), ("r1", 1)):
             active = name in buttons
-            rect = QRectF(x, 72.0, 56.0, 17.0)
+            cx = 220.0 + side * 118.0
+            path = QPainterPath()
+            if side < 0:
+                path.moveTo(cx - 42.0, 84.0)
+                path.cubicTo(cx - 20.0, 72.0, cx + 18.0, 70.0, cx + 42.0, 78.0)
+                path.lineTo(cx + 38.0, 94.0)
+                path.cubicTo(cx + 16.0, 88.0, cx - 16.0, 90.0, cx - 36.0, 100.0)
+                path.closeSubpath()
+            else:
+                path.moveTo(cx + 42.0, 84.0)
+                path.cubicTo(cx + 20.0, 72.0, cx - 18.0, 70.0, cx - 42.0, 78.0)
+                path.lineTo(cx - 38.0, 94.0)
+                path.cubicTo(cx - 16.0, 88.0, cx + 16.0, 90.0, cx + 36.0, 100.0)
+                path.closeSubpath()
+            grad = QLinearGradient(0.0, 70.0, 0.0, 100.0)
+            if active:
+                grad.setColorAt(0.0, self.COL_ACCENT.lighter(125))
+                grad.setColorAt(1.0, self.COL_ACCENT.darker(130))
+            else:
+                grad.setColorAt(0.0, QColor("#5a606a"))
+                grad.setColorAt(1.0, QColor("#2a2f37"))
             painter.setPen(QPen(self.COL_ACCENT if active
-                                else QColor("#3a4150"), 1.5))
-            painter.setBrush(QBrush(QColor("#2a3242") if active
-                                    else QColor("#181b21")))
-            painter.drawRoundedRect(rect, 7.0, 7.0)
+                                else QColor("#6a717c"), 1.2))
+            painter.setBrush(QBrush(grad))
+            painter.drawPath(path)
             painter.setPen(QPen(QColor("#ffffff") if active
-                                else QColor("#8b93a3")))
-            painter.setFont(QFont("Sans", 8, QFont.Weight.Bold))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+                                else QColor("#d4d8de")))
+            painter.setFont(QFont("Sans", 7, QFont.Weight.Bold))
+            painter.drawText(QRectF(cx - 16.0, 79.0, 32.0, 14.0),
+                             Qt.AlignmentFlag.AlignCenter,
+                             "LB" if name == "l1" else "RB")
 
     def _draw_xbox_sticks(self, painter: QPainter,
                           buttons: set[str]) -> None:
@@ -480,8 +549,13 @@ class ControllerView(QWidget):
 
     def _draw_xbox_dpad(self, painter: QPainter,
                         buttons: set[str]) -> None:
-        cx, cy = 148.0, 192.0
-        arm_w, arm_len = 12.0, 16.0
+        cx, cy = 164.0, 192.0
+        # Plato circular del D-pad.
+        painter.setPen(QPen(QColor("#3b4048"), 1.2))
+        painter.setBrush(QBrush(QColor("#14171c")))
+        painter.drawEllipse(QPointF(cx, cy), 24.0, 24.0)
+
+        arm_w, arm_len = 12.0, 17.0
         hat_x, hat_y = self._state.hat
         active = {
             "up": hat_y < 0 or "up" in buttons,
@@ -499,24 +573,24 @@ class ControllerView(QWidget):
             on = active[direction]
             grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
             if on:
-                grad.setColorAt(0.0, self.COL_ACCENT)
+                grad.setColorAt(0.0, self.COL_ACCENT.lighter(120))
                 grad.setColorAt(1.0, self.COL_ACCENT.darker(140))
             else:
-                grad.setColorAt(0.0, QColor("#363d4a"))
-                grad.setColorAt(1.0, QColor("#15171d"))
+                grad.setColorAt(0.0, QColor("#4a505a"))
+                grad.setColorAt(1.0, QColor("#1a1d22"))
             path = QPainterPath()
-            path.addRoundedRect(rect, 3.0, 3.0)
+            path.addRoundedRect(rect, 2.5, 2.5)
             painter.setPen(QPen(self.COL_ACCENT if on
-                                else QColor("#454d5c"), 1.1))
+                                else QColor("#5a616c"), 1.0))
             painter.setBrush(QBrush(grad))
             painter.drawPath(path)
-        painter.setPen(QPen(QColor("#121418"), 1.0))
-        painter.setBrush(QBrush(QColor("#1c2027")))
-        painter.drawEllipse(QPointF(cx, cy), arm_w / 2, arm_w / 2)
+        painter.setPen(QPen(QColor("#101216"), 1.0))
+        painter.setBrush(QBrush(QColor("#2a2f37")))
+        painter.drawEllipse(QPointF(cx, cy), 5.0, 5.0)
 
     def _draw_xbox_face(self, painter: QPainter,
                         buttons: set[str]) -> None:
-        cx, cy, dist, radius = 298.0, 126.0, 19.0, 10.5
+        cx, cy, dist, radius = 314.0, 128.0, 20.0, 11.5
         specs = (
             ("triangle", QPointF(cx, cy - dist), QColor("#f2c200"), "Y"),
             ("circle", QPointF(cx + dist, cy), QColor("#e5484d"), "B"),
@@ -551,26 +625,30 @@ class ControllerView(QWidget):
 
     def _draw_xbox_center(self, painter: QPainter, buttons: set[str],
                           led: QColor) -> None:
-        guide = QPointF(220.0, 116.0)
+        guide = QPointF(220.0, 120.0)
         pressed = "ps" in buttons
-        painter.setPen(QPen(QColor(led.red(), led.green(), led.blue(), 190),
-                            2.0))
+        # Anillo exterior iluminado (LED del mando).
+        ring = QColor(led)
+        ring.setAlpha(190)
+        painter.setPen(QPen(ring, 2.2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(guide, 17.0, 17.0)
+        painter.drawEllipse(guide, 17.5, 17.5)
         grad = QRadialGradient(guide.x() - 3.0, guide.y() - 3.0, 16.0)
         if pressed:
-            grad.setColorAt(0.0, QColor("#8ff2a2"))
-            grad.setColorAt(1.0, QColor("#0a6a1f"))
+            grad.setColorAt(0.0, QColor("#dfffe7"))
+            grad.setColorAt(0.35, QColor("#86e39a"))
+            grad.setColorAt(1.0, QColor("#107c10"))
         else:
-            grad.setColorAt(0.0, QColor("#2c313b"))
-            grad.setColorAt(1.0, QColor("#121418"))
-        painter.setPen(QPen(QColor("#3a4150"), 1.2))
+            grad.setColorAt(0.0, QColor("#3a3f47"))
+            grad.setColorAt(1.0, QColor("#16181d"))
+        painter.setPen(QPen(QColor("#6a707a"), 1.2))
         painter.setBrush(QBrush(grad))
         painter.drawEllipse(guide, 15.0, 15.0)
         painter.setPen(QPen(QColor("#ffffff") if pressed
-                            else QColor("#4fbf63"), 2.6,
+                            else QColor("#f2f2f2"), 2.4,
                             Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        # Logo Xbox (X).
         logo = QPainterPath()
         logo.moveTo(guide.x() - 6.5, guide.y() - 6.0)
         logo.cubicTo(guide.x() - 3.0, guide.y() - 3.5,
@@ -582,14 +660,23 @@ class ControllerView(QWidget):
                       guide.x() - 6.5, guide.y() + 6.0)
         painter.drawPath(logo)
 
-        for name, pos in (("share", QPointF(200.0, 158.0)),
-                          ("options", QPointF(240.0, 158.0))):
+        # View / Menu (dos botones pequeños).
+        for name, pos, icon in (("share", QPointF(194.0, 150.0), "view"),
+                                ("options", QPointF(246.0, 150.0), "menu")):
             on = name in buttons
             painter.setPen(QPen(self.COL_ACCENT if on
-                                else QColor("#3a4150"), 1.0))
+                                else QColor("#707782"), 1.0))
             painter.setBrush(QBrush(QColor("#2a3242") if on
-                                    else QColor("#181b21")))
-            painter.drawEllipse(pos, 6.5, 6.5)
+                                    else QColor("#1a1d22")))
+            painter.drawEllipse(pos, 7.0, 5.5)
+            painter.setPen(QPen(QColor("#101216") if on else QColor("#cfd3da"), 1.0))
+            if icon == "view":
+                painter.drawRect(QRectF(pos.x() - 3.0, pos.y() - 2.0, 3.2, 3.2))
+                painter.drawRect(QRectF(pos.x() - 1.2, pos.y() - 0.8, 3.2, 3.2))
+            else:
+                for dy in (-1.8, 0.0, 1.8):
+                    painter.drawLine(QPointF(pos.x() - 2.6, pos.y() + dy),
+                                     QPointF(pos.x() + 2.6, pos.y() + dy))
 
     def _draw_triggers_l2_r2(self, painter: QPainter,
                             buttons: set[str]) -> None:
