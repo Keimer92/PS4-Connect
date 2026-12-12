@@ -724,11 +724,12 @@ class PadTab(QWidget):
     def set_led(self, color: QColor | None) -> None:
         self.view.set_led(color)
 
-    def stop(self) -> None:
+    def stop(self, wait: bool = True) -> None:
         self._battery_timer.stop()
         self._motor_timer.stop()
         self.reader.stop()
-        self.reader.wait(2000)
+        if wait:
+            self.reader.wait(2000)
         if self.rumble is not None:
             self.rumble.close()
 
@@ -765,8 +766,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.refresh)
 
     # -- construccion -----------------------------------------------------
-    def _build_ui(self) -> None:
-        self.teardown_tabs()
+    def _build_ui(self, wait_tabs: bool = True) -> None:
+        self.teardown_tabs(wait=wait_tabs)
 
         central = QWidget()
         central.setObjectName("root")
@@ -1094,13 +1095,27 @@ class MainWindow(QMainWindow):
             self.header_battery.set_battery(-1, "unknown")
         _set_chip(self.header_chip, connected)
 
-    def teardown_tabs(self) -> None:
+    def teardown_tabs(self, wait: bool = True) -> None:
         worker = getattr(self, "_silent_worker", None)
         if worker is not None:
-            worker.wait(3000)
+            if wait:
+                worker.wait(3000)
+            else:
+                worker.requestInterruption()
+                if worker.isRunning():
+                    worker.finished.connect(worker.deleteLater)
+                else:
+                    worker.deleteLater()
             self._silent_worker = None
-        for tab in self.pad_tabs.values():
-            tab.stop()
+        for tab in list(self.pad_tabs.values()):
+            tab.stop(wait=wait)
+            if not wait:
+                if tab.reader.isRunning():
+                    tab.reader.finished.connect(tab.deleteLater)
+                else:
+                    tab.deleteLater()
+            else:
+                tab.deleteLater()
         self.pad_tabs.clear()
         if hasattr(self, "tabs"):
             self.tabs.clear()
@@ -1219,9 +1234,15 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(theme.stylesheet())
-        self._build_ui()
-        self.sync_tabs()
-        self.refresh()
+        # El cambio de tema no necesita reconstruir la UI ni reiniciar los
+        # lectores; basta con reaplicar estilos y repintar.
+        color = config.load().led
+        color = color if color.lower() != "auto" and len(color) == 6 else "444444"
+        if hasattr(self, "led_swatch"):
+            self.led_swatch.setStyleSheet(
+                f"background: #{color}; border: 1px solid {theme.BORDER};"
+                " border-radius: 5px;")
+        self.update()
 
     # -- idioma -----------------------------------------------------------
     def _language_changed(self) -> None:
@@ -1229,7 +1250,10 @@ class MainWindow(QMainWindow):
         if lang == i18n.LANG:
             return
         i18n.set_language(lang)
-        self._build_ui()
+        # No esperar a que los hilos lectores terminen: la reconstruccion se
+        # sentia lenta (varios segundos). Los hilos viejos se paran y se
+        # liberan solos al finalizar.
+        self._build_ui(wait_tabs=False)
         if self.tray is not None:
             self.tray.hide()
             self.tray.deleteLater()
