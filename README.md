@@ -10,11 +10,19 @@ permite configurar el color del LED.
 
 Para los mandos Xbox (que gestiona el driver `xpad` del kernel) la aplicación
 los detecta, los muestra en el estado y precarga `xpad` **desde el initramfs**
-(dracut), antes de que el kernel enumere el USB. Así se evita el fallo típico
-de muchos clones: si `xpad` no está cargado en el primer enchufe, el firmware
-o se reenumera como mando PlayStation o queda «detectado» pero sin enviar
-datos hasta reconectarlo. Cargarlo solo en `modules-load.d` llega tarde;
-el initramfs sí llega antes.
+(dracut), antes de que el kernel enumere el USB. Así se evita la carrera del
+primer enchufe, en la que algunos clones o se reenumera como mando PlayStation
+o quedan «detectados» pero sin enviar datos. Cargarlo solo en
+`modules-load.d` llega tarde; el initramfs sí llega antes.
+
+Aun con `xpad` cargado a tiempo, algunos clones con cable se quedan mudos en
+el arranque en frío: aceptan los paquetes de salida (LED y vibración) pero su
+endpoint de entrada nunca responde. Se ha comprobado que ese estado **no se
+recupera por software** (reset de dispositivo o de puerto, ciclo de energía del
+puerto, reautorizar, recargar el driver, `clear halt`); solo lo revive un ciclo
+físico del conector. Por eso la aplicación detecta el caso, avisa en la pestaña
+del mando y en `psxconnect xbox`/`diagnose`, y pide desenchufar y volver a
+enchufar el cable una vez.
 
 En la GUI cada mando Xbox aparece como su propia pestaña «Xbox Controller N»,
 con el dibujo de un mando Xbox y el mismo seguimiento que los PS4: mapeado de

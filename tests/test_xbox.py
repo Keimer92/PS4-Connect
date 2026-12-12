@@ -106,5 +106,74 @@ class XboxDetectTests(unittest.TestCase):
             self.assertIn("Mandos Xbox", items)
 
 
+class SilentPadTests(unittest.TestCase):
+    def make_usb_pad(self, tmp: str, urb: int = 22):
+        usb = Path(tmp) / "4-1.3.3"
+        usb.mkdir()
+        (usb / "idVendor").write_text("045e\n")
+        (usb / "idProduct").write_text("028e\n")
+        (usb / "urbnum").write_text(f"{urb}\n")
+        device = xbox.XboxDevice(
+            name="Microsoft X-Box 360 pad", vendor="045e", product="028e",
+            bus="usb", path="/dev/input/event9", usb_path=str(usb))
+        return device, usb / "urbnum"
+
+    def test_usb_path_from_sysfs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "4-1.3.3"
+            root.mkdir()
+            (root / "idVendor").write_text("045e\n")
+            (root / "idProduct").write_text("028e\n")
+            pad = root / "input40"
+            pad.mkdir()
+            (pad / "name").write_text("Microsoft X-Box 360 pad\n")
+            (pad / "event9").mkdir()
+            devices = xbox.event_devices(root)
+            self.assertEqual(len(devices), 1)
+            self.assertEqual(devices[0].usb_path, str(root.resolve()))
+
+    def test_silent_when_urbnum_frozen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            device, _urb = self.make_usb_pad(tmp)
+
+            class Handle:
+                def close(self):
+                    pass
+
+            found = xbox.silent_pads([device], sample_seconds=0,
+                                     opener=lambda _path: Handle())
+            self.assertEqual(found, [device])
+
+    def test_not_silent_when_urbnum_grows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            device, urb = self.make_usb_pad(tmp)
+
+            class Handle:
+                def close(self):
+                    pass
+
+            def opener(_path):
+                urb.write_text(f"{int(urb.read_text()) + 10}\n")
+                return Handle()
+
+            self.assertEqual(
+                xbox.silent_pads([device], sample_seconds=0, opener=opener),
+                [])
+
+    def test_silent_skips_non_usb_and_missing_urbnum(self):
+        bt = xbox.XboxDevice(name="Xbox Wireless Controller", bus="bluetooth",
+                             path="/dev/input/event3")
+        with tempfile.TemporaryDirectory() as tmp:
+            usb = Path(tmp) / "pad"
+            usb.mkdir()
+            no_urb = xbox.XboxDevice(name="Xbox pad", vendor="045e",
+                                     product="028e", bus="usb",
+                                     path="/dev/input/event4",
+                                     usb_path=str(usb))
+            self.assertEqual(
+                xbox.silent_pads([bt, no_urb], sample_seconds=0,
+                                 opener=lambda _path: object()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

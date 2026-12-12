@@ -349,6 +349,18 @@ class ResultDialog(QDialog):
         layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
 
 
+class SilentPadWatcher(QThread):
+    """Comprueba en segundo plano si los mandos Xbox envian datos."""
+
+    found = Signal(object)
+
+    def run(self) -> None:  # pragma: no cover - requiere hardware
+        try:
+            self.found.emit(xbox.silent_pads())
+        except Exception:
+            self.found.emit([])
+
+
 class PadTab(QWidget):
     """Pestana de un mando: dibujo, metricas, drift y motores."""
 
@@ -395,6 +407,15 @@ class PadTab(QWidget):
         _set_chip(self.connection_label, False)
         head.addWidget(self.connection_label)
         hero_layout.addLayout(head)
+
+        self.silent_label = QLabel(i18n.tr("pad_silent"))
+        self.silent_label.setWordWrap(True)
+        self.silent_label.setStyleSheet(
+            f"color: {theme.AMBER}; font-weight: 600;"
+            f" border: 1px solid {theme.AMBER}; border-radius: 8px;"
+            " padding: 8px 10px;")
+        self.silent_label.hide()
+        hero_layout.addWidget(self.silent_label)
 
         self.view = ControllerView(layout=self.layout)
         self.view.setMinimumHeight(300)
@@ -621,6 +642,10 @@ class PadTab(QWidget):
             self._battery = (-1, "unknown")
             self._update_battery()
 
+    def set_silent(self, silent: bool) -> None:
+        """Muestra u oculta el aviso de mando detectado pero sin datos."""
+        self.silent_label.setVisible(bool(silent and self.is_xbox))
+
     def _battery_tick(self) -> None:
         if not self._connected or self.is_xbox:
             return
@@ -722,6 +747,9 @@ class MainWindow(QMainWindow):
         self._tab_order: dict[str, int] = {}
         self._next_order = {"ps4": 1, "xbox": 1}
         self._placeholder: QLabel | None = None
+        self._silent_worker: SilentPadWatcher | None = None
+        self._silent_paths: set[str] = set()
+        self._silent_next = 0.0
 
         self.setWindowTitle("PSX Connect")
         self.setWindowIcon(_app_icon())
@@ -1013,6 +1041,38 @@ class MainWindow(QMainWindow):
 
         self._update_header(current, bool(xbox_devices))
         self._update_led_views()
+        self._start_silent_check(bool(xbox_devices))
+
+    def _start_silent_check(self, has_xbox: bool) -> None:
+        if not has_xbox:
+            if self._silent_paths:
+                self._silent_paths = set()
+                self._apply_silent()
+            return
+        if self._silent_worker is not None and self._silent_worker.isRunning():
+            return
+        now = time.monotonic()
+        if now < self._silent_next:
+            return
+        self._silent_next = now + 5.0
+        worker = SilentPadWatcher(self)
+        worker.found.connect(self._on_silent_pads)
+        worker.finished.connect(self._silent_done)
+        worker.finished.connect(worker.deleteLater)
+        self._silent_worker = worker
+        worker.start()
+
+    def _silent_done(self) -> None:
+        self._silent_worker = None
+
+    def _on_silent_pads(self, devices) -> None:
+        self._silent_paths = {device.path for device in devices}
+        self._apply_silent()
+
+    def _apply_silent(self) -> None:
+        for key, tab in self.pad_tabs.items():
+            if key.startswith("xbox:"):
+                tab.set_silent(tab.device_path in self._silent_paths)
 
     def _activate_tab(self, tab) -> None:
         if self.tabs.currentWidget() is not tab:
@@ -1035,6 +1095,10 @@ class MainWindow(QMainWindow):
         _set_chip(self.header_chip, connected)
 
     def teardown_tabs(self) -> None:
+        worker = getattr(self, "_silent_worker", None)
+        if worker is not None:
+            worker.wait(3000)
+            self._silent_worker = None
         for tab in self.pad_tabs.values():
             tab.stop()
         self.pad_tabs.clear()

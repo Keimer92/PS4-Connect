@@ -90,6 +90,15 @@ def cmd_xbox(_args) -> int:
             print(f"  - {device.label}")
     else:
         print("  (ningun mando Xbox detectado)")
+    silent = xbox.silent_pads()
+    if silent:
+        print()
+        print("AVISO: mando detectado pero sin datos.")
+        for device in silent:
+            print(f"  - {device.label}")
+        print("Desenchufa y vuelve a enchufar el cable USB de ese mando una vez.")
+        print("Los clones Xbox atascados no se recuperan por software: su")
+        print("firmware solo se reinicia con un ciclo fisico del conector.")
     return 0
 
 

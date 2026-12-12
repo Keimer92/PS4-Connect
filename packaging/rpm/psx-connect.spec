@@ -7,7 +7,7 @@
 
 Name:           psx-connect
 Version:        0.1.0
-Release:        8%{?dist}
+Release:        9%{?dist}
 Summary:        Conexion automatica y puente HID para mandos PS4 y Xbox
 
 License:        GPL-3.0-or-later
@@ -116,6 +116,12 @@ fi
 %{_mandir}/man1/psxconnect.1*
 
 %changelog
+* Fri Dec 11 2026 Keimer <keimer@localhost> - 0.1.0-9
+- Deteccion de mandos Xbox «detectados pero sin datos» (urbnum congelado).
+- Aviso en la pestana del mando, en `psxconnect xbox` y en `diagnose`:
+  desenchufar y volver a enchufar el cable una vez.
+- Documentado que los clones 045e:028e no se recuperan por software tras un
+  arranque en frio; el initramfs solo evita la carrera de `xpad`.
 * Fri Dec 11 2026 Keimer <keimer@localhost> - 0.1.0-8
 - Carga xpad desde el initramfs (dracut) para que los clones Xbox
   respondan en el primer arranque sin reconectar.

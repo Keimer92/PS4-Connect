@@ -90,6 +90,17 @@ def status_items() -> list[tuple[str, str, bool | None]]:
     ]
 
 
+def _xbox_data_state() -> tuple[str, bool | None]:
+    """Resumen de si los mandos Xbox detectados envian datos."""
+    devices = xbox.event_devices()
+    if not devices:
+        return "Sin mandos", None
+    silent = xbox.silent_pads(devices)
+    if silent:
+        return "Sin datos: reconecta el cable", False
+    return "Recibiendo datos", True
+
+
 def diagnose_items() -> list[tuple[str, str, bool | None]]:
     """Resumen estructurado del diagnostico."""
     macs = bluetooth.paired_controller_macs()
@@ -116,6 +127,7 @@ def diagnose_items() -> list[tuple[str, str, bool | None]]:
         ("Precarga xpad",
          "Configurada" if xbox.preload_configured() else "No configurada",
          xbox.preload_configured()),
+        ("Datos de mandos Xbox", *_xbox_data_state()),
         ("Registro", str(paths.LOG_FILE), None),
     ]
 
@@ -189,6 +201,11 @@ def diagnose_report() -> str:
         out += [f"  - {d.label}" for d in xbox_devices]
     else:
         out.append("  (ningun mando Xbox detectado)")
+    silent = xbox.silent_pads(xbox.event_devices())
+    if silent:
+        out += ["", "  AVISO: detectados pero sin datos:"] + [
+            f"  - {d.label}" for d in silent]
+        out.append("    Desenchufa y vuelve a enchufar el cable USB una vez.")
     out.append("")
     if mac:
         out += [f"MANDO DETECTADO: {mac}", "----------------------",

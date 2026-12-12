@@ -1,18 +1,23 @@
 """Soporte de mandos Xbox (originales y clonicos).
 
 PSX Connect no intercepta estos mandos: los maneja el driver del kernel
-`xpad`. Lo que si hace la aplicacion es detectarlos, mostrarlos en el estado
-y asegurarse de que `xpad` este precargado al arrancar.
+`xpad`. Lo que si hace la aplicacion es detectarlos, mostrarlos en el estado,
+asegurarse de que `xpad` este precargado al arrancar y avisar cuando un clon
+queda enumerado pero sin datos.
 
-Motivo: muchos clones se anuncian como Xbox 360 (`045e:028e`) y, si el
-driver `xpad` no responde a tiempo en el primer enchufe, el firmware se
-reenumera solo como mando PlayStation (`054c:0268`) y deja de funcionar en
-los emuladores hasta reconectarlo. Precargar `xpad` evita esa carrera.
+Precargar `xpad` desde el initramfs evita la carrera del primer enchufe. Aun
+asi, algunos clones con cable se quedan mudos en el arranque en frio: aceptan
+los paquetes de salida (LED/rumble) pero su endpoint de entrada nunca responde.
+Se ha comprobado que eso no se recupera por software (reset de dispositivo,
+reset/ciclo de puerto USB, reautorizar, recargar xpad ni `clear halt`); solo
+un ciclo fisico del conector (desenchufar y volver a enchufar el cable) los
+revive. `silent_pads` detecta ese estado para que la GUI y la CLI avisen.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +60,7 @@ class XboxDevice:
     bus: str = "usb"
     path: str = ""
     uniq: str = ""
+    usb_path: str = ""
 
     @property
     def ident(self) -> str:
@@ -88,18 +94,25 @@ def is_xbox_usb(vendor: str, product: str, name: str = "") -> bool:
     return vendor in XBOX_VENDORS and product in XBOX_PRODUCTS
 
 
-def _usb_ids(dev: Path) -> tuple[str, str]:
-    """Busca idVendor/idProduct en los padres sysfs del dispositivo."""
+def _usb_dir(dev: Path) -> Path | None:
+    """Directorio sysfs del dispositivo USB al que cuelga `dev`."""
     try:
         resolved = dev.resolve()
     except OSError:
-        return "", ""
+        return None
     for parent in (resolved, *resolved.parents):
-        vendor = _read(parent / "idVendor")
-        product = _read(parent / "idProduct")
-        if vendor and product:
-            return vendor.lower(), product.lower()
-    return "", ""
+        if (parent / "idVendor").exists() and (parent / "idProduct").exists():
+            return parent
+    return None
+
+
+def _usb_ids(dev: Path) -> tuple[str, str]:
+    """Busca idVendor/idProduct en los padres sysfs del dispositivo."""
+    parent = _usb_dir(dev)
+    if parent is None:
+        return "", ""
+    return (_read(parent / "idVendor").lower(),
+            _read(parent / "idProduct").lower())
 
 
 def detect(root: Path = INPUT_CLASS) -> list[XboxDevice]:
@@ -122,6 +135,7 @@ def detect(root: Path = INPUT_CLASS) -> list[XboxDevice]:
             continue
         seen.add(real)
         vendor, product = _usb_ids(dev)
+        usb = _usb_dir(dev)
         devices.append(XboxDevice(
             name=name,
             vendor=vendor,
@@ -129,6 +143,7 @@ def detect(root: Path = INPUT_CLASS) -> list[XboxDevice]:
             bus="usb" if vendor else "bluetooth",
             path=real,
             uniq=_read(dev / "uniq"),
+            usb_path=str(usb) if usb else "",
         ))
     return devices
 
@@ -156,6 +171,7 @@ def event_devices(root: Path = INPUT_CLASS) -> list[XboxDevice]:
             continue
         vendor, product = _usb_ids(dev)
         uniq = _read(dev / "uniq")
+        usb = _usb_dir(dev)
         for event in events:
             devices.append(XboxDevice(
                 name=name,
@@ -164,8 +180,62 @@ def event_devices(root: Path = INPUT_CLASS) -> list[XboxDevice]:
                 bus="usb" if vendor else "bluetooth",
                 path=f"/dev/input/{event.name}",
                 uniq=uniq,
+                usb_path=str(usb) if usb else "",
             ))
     return devices
+
+
+def _urbnum(device: XboxDevice) -> int | None:
+    """Contador de URBs enviadas al dispositivo USB, o None si no existe."""
+    if not device.usb_path:
+        return None
+    try:
+        return int((Path(device.usb_path) / "urbnum").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def silent_pads(devices: list[XboxDevice] | None = None,
+                sample_seconds: float = 1.0,
+                opener=None) -> list[XboxDevice]:
+    """Mandos Xbox enumerados que no envian ningun dato.
+
+    Se abre el nodo evdev (eso activa la peticion de entrada de `xpad`) y se
+    compara el contador `urbnum` del dispositivo USB antes y despues. Un mando
+    sano recibe informes cada pocos milisegundos y el contador sube; un clon
+    atascado deja la peticion pendiente y el contador no se mueve.
+
+    Este estado no se recupera por software: hay que desenchufar y volver a
+    enchufar el cable una vez. La aplicacion lo detecta para avisar.
+    """
+    if devices is None:
+        devices = event_devices()
+    if opener is None:
+        from evdev import InputDevice as opener  # type: ignore[no-redef]
+
+    silent: list[XboxDevice] = []
+    for device in devices:
+        if device.bus != "usb" or not device.usb_path:
+            continue
+        before = _urbnum(device)
+        if before is None:
+            continue
+        handle = None
+        try:
+            handle = opener(device.path)
+        except (ImportError, OSError, TypeError):
+            continue
+        try:
+            time.sleep(sample_seconds)
+            after = _urbnum(device)
+        finally:
+            try:
+                handle.close()
+            except (AttributeError, OSError):
+                pass
+        if after is not None and after <= before:
+            silent.append(device)
+    return silent
 
 
 def xpad_loaded() -> bool:

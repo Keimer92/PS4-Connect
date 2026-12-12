@@ -77,6 +77,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "tab_xbox": "Xbox Controller {n}",
         "pad_connected": "Mando conectado",
         "pad_waiting": "Esperando al mando...",
+        "pad_silent": (
+            "Mando detectado pero sin datos. Desenchufa y vuelve a enchufar "
+            "el cable USB una vez."),
         "drift_title": "Test de drift",
         "drift_measure": "Medir reposo (3 s)",
         "drift_idle": "-",
@@ -191,6 +194,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "tab_xbox": "Xbox Controller {n}",
         "pad_connected": "Controller connected",
         "pad_waiting": "Waiting for controller...",
+        "pad_silent": (
+            "Controller detected but not sending data. Unplug and plug the "
+            "USB cable back in once."),
         "drift_title": "Drift test",
         "drift_measure": "Measure rest (3 s)",
         "drift_idle": "-",

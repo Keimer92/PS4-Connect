@@ -22,7 +22,7 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 ## Estado actual
 
 - Fases 1-3 hechas: paquete Python + CLI + tests, RPM con udev/polkit, GUI Qt.
-- 100 tests (`python3 -m unittest discover -s tests`).
+- 104 tests (`python3 -m unittest discover -s tests`).
 - Instalado en el sistema del autor con `pip install --user .` y servicio de
   usuario `psx-connect.service`.
 - El RPM se genera en `rpmbuild/RPMS/noarch/psx-connect-*.rpm`.
@@ -90,6 +90,16 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
   regenerar con `dracut -f` (lo hacen el RPM y el helper polkit). `psxconnect.xbox`
   detecta esos mandos y `psxconnect xbox` / `status` / `diagnose` muestran
   el estado. La aplicacion no intercepta Xbox: el puente HID es solo DS4.
+  Averiguado en diciembre de 2026: con `xpad` ya precargado desde el initramfs
+  los clones `045e:028e` siguen quedando mudos tras un arranque en frio (el
+  endpoint OUT acepta LED/rumble, pero el IN nunca responde). Probados sin
+  exito `USBDEVFS_RESET`, reset y ciclo de energia del puerto (0,4 s y 10 s),
+  `authorized=0/1` del mando y del hub, recarga de `xpad` y `clear halt` del
+  endpoint. **Solo un ciclo fisico del conector los revive** (desenchufar y
+  volver a enchufar el cable). `xbox.silent_pads` detecta el estado comparando
+  el contador `urbnum` antes y despues de abrir el nodo evdev; la GUI muestra
+  un aviso en la pestana y `psxconnect xbox`/`diagnose` avisan. No perder tiempo
+  con mas resets por software: no funciona con estos clones ni con este hub.
   En la GUI cada mando Xbox real (nodo `/dev/input/eventN` de
   `psxconnect.xbox.event_devices`) tiene su pestana con mapeado, drift,
   triggers y motores; la vibracion va por force feedback de evdev
