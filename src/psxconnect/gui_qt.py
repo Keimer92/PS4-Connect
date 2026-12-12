@@ -1109,7 +1109,15 @@ class MainWindow(QMainWindow):
             self._silent_worker = None
         for tab in list(self.pad_tabs.values()):
             tab.stop(wait=wait)
+            if hasattr(self, "tabs"):
+                index = self.tabs.indexOf(tab)
+                if index >= 0:
+                    self.tabs.removeTab(index)
+            # Desvincular siempre del widget padre: evita que la destruccion
+            # del QTabWidget viejo borre un tab cuyo QThread aun corre.
+            tab.setParent(None)
             if not wait:
+                tab.hide()
                 if tab.reader.isRunning():
                     tab.reader.finished.connect(tab.deleteLater)
                 else:
