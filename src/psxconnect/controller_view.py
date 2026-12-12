@@ -55,15 +55,21 @@ class ControllerState:
                                self.ry, self.l2, self.r2, self.hat)
 
 
+def _stick_active(state: ControllerState) -> bool:
+    return any(abs(getattr(state, name) - 128) > 40 for name in AXIS_NAMES)
+
+
 def should_activate_tab(previous: ControllerState,
                         current: ControllerState) -> bool:
     """True si el estado cambio lo bastante como para llevar la pestana
-    del mando al frente (botones nuevos, D-pad nuevo o trigger nuevo)."""
+    del mando al frente (botones, D-pad, gatillo o stick)."""
     if current.hat != previous.hat:
         return True
     if current.l2 > 20 and previous.l2 <= 20:
         return True
     if current.r2 > 20 and previous.r2 <= 20:
+        return True
+    if _stick_active(current) and not _stick_active(previous):
         return True
     return bool(set(current.buttons) - set(previous.buttons))
 
