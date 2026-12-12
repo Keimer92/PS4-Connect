@@ -1150,7 +1150,10 @@ class MainWindow(QMainWindow):
 
     def _quit(self) -> None:
         self._really_quit = True
-        QApplication.quit()
+        # Pasar por closeEvent: alli se detienen los hilos lectores antes de
+        # que Qt destruya la ventana. Llamar a QApplication.quit() directamente
+        # dejaba los QThread vivos y abortaba el proceso (SIGABRT).
+        self.close()
 
     # -- estado -----------------------------------------------------------
     def refresh(self) -> None:
@@ -1422,6 +1425,11 @@ def run(argv: list[str] | None = None, start_hidden: bool = False) -> int:
             window.showMaximized()
         return app.exec()
     finally:
+        # Red de seguridad: si se sale por cualquier via distinta de
+        # closeEvent, los QThread deben estar parados antes de destruir la
+        # ventana; si no, Qt aborta con SIGABRT.
+        if "window" in locals() and window is not None:
+            window.teardown_tabs()
         if "server" in locals() and server is not None:
             server.close()
         lock.release()
