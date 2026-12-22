@@ -127,6 +127,37 @@ def apply_event(state: ControllerState, ev_type: int, code: int,
         buttons.pop(e.BTN_WEST, None)
         buttons[e.BTN_NORTH] = "square"
         buttons[e.BTN_WEST] = "triangle"
+    if layout == "wii":
+        # hid-wiimote: A/B, 1/2, Home, +/- y el D-pad como teclas (no HAT).
+        wii_buttons = {
+            e.BTN_A: "a", e.BTN_B: "b", e.BTN_1: "one", e.BTN_2: "two",
+            e.BTN_MODE: "home", e.KEY_NEXT: "plus",
+            e.KEY_PREVIOUS: "minus",
+        }
+        wii_dpad = {
+            e.KEY_UP: (1, -1), e.KEY_DOWN: (1, 1),
+            e.KEY_LEFT: (0, -1), e.KEY_RIGHT: (0, 1),
+        }
+        if ev_type != e.EV_KEY:
+            return False
+        if code in wii_dpad:
+            index, direction = wii_dpad[code]
+            new = direction if value else 0
+            hat = list(state.hat)
+            if hat[index] == new:
+                return False
+            hat[index] = new
+            state.hat = (hat[0], hat[1])
+            return True
+        name = wii_buttons.get(code)
+        if name is None:
+            return False
+        before = name in state.buttons
+        if value:
+            state.buttons.add(name)
+        else:
+            state.buttons.discard(name)
+        return before != bool(value)
     if ev_type == e.EV_KEY:
         name = buttons.get(code)
         if name is None:
@@ -368,6 +399,10 @@ class ControllerView(QWidget):
             self._paint_xbox(painter, buttons, led)
             return
 
+        if self.layout == "wii":
+            self._paint_wii(painter, buttons, led)
+            return
+
         self._draw_triggers_l2_r2(painter, buttons)
         self._draw_bumpers_l1_r1(painter, buttons)
         self._draw_body_shell(painter)
@@ -401,6 +436,245 @@ class ControllerView(QWidget):
         self._draw_xbox_face(painter, buttons)
         self._draw_xbox_center(painter, buttons, led)
 
+    # -- vista Wii Remote -------------------------------------------------
+    def _paint_wii(self, painter: QPainter, buttons: set[str],
+                   led: QColor) -> None:
+        self._draw_wii_trigger(painter, buttons)
+        self._draw_wii_shell(painter)
+        self._draw_wii_face(painter, buttons, led)
+
+    def _draw_wii_trigger(self, painter: QPainter,
+                          buttons: set[str]) -> None:
+        # Gatillo B en la parte trasera: asoma por debajo del cuerpo.
+        rect = QRectF(190.0, 244.0, 60.0, 30.0)
+        active = "b" in buttons
+        grad = QLinearGradient(0.0, rect.top(), 0.0, rect.bottom())
+        if active:
+            grad.setColorAt(0.0, self.COL_ACCENT.lighter(120))
+            grad.setColorAt(1.0, self.COL_ACCENT.darker(140))
+        else:
+            grad.setColorAt(0.0, QColor("#c3c7cd"))
+            grad.setColorAt(1.0, QColor("#8b9098"))
+        painter.setPen(QPen(self.COL_ACCENT if active
+                            else QColor("#7d838c"), 1.4))
+        painter.setBrush(QBrush(grad))
+        painter.drawRoundedRect(rect, 14.0, 14.0)
+        painter.setPen(QPen(QColor("#1b1e23") if active
+                            else QColor("#4d535c")))
+        painter.setFont(QFont("Sans", 10, QFont.Weight.Bold))
+        painter.drawText(QRectF(rect.x(), 262.0, rect.width(), 10.0),
+                         Qt.AlignmentFlag.AlignCenter, "B")
+
+    def _draw_wii_shell(self, painter: QPainter) -> None:
+        # Wiimote vertical: cuerpo alargado de plastico blanco.
+        body = QPainterPath()
+        body.addRoundedRect(QRectF(178.0, 14.0, 84.0, 252.0), 34.0, 34.0)
+
+        painter.save()
+        painter.translate(3.0, 4.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(0, 0, 0, 80)))
+        painter.drawPath(body)
+        painter.restore()
+
+        grad = QLinearGradient(178.0, 0.0, 262.0, 0.0)
+        grad.setColorAt(0.0, QColor("#c9cdd3"))
+        grad.setColorAt(0.18, QColor("#f5f6f8"))
+        grad.setColorAt(0.55, QColor("#eceef1"))
+        grad.setColorAt(0.85, QColor("#d7dade"))
+        grad.setColorAt(1.0, QColor("#b4b8bf"))
+        painter.setPen(QPen(QColor("#8f959e"), 1.6))
+        painter.setBrush(QBrush(grad))
+        painter.drawPath(body)
+
+        # Costura de la tapa de las pilas y orificio de la correa.
+        painter.setPen(QPen(QColor("#b0b4bb"), 1.0))
+        painter.drawLine(QPointF(190.0, 250.0), QPointF(250.0, 250.0))
+        painter.setPen(QPen(QColor("#7f858e"), 1.2))
+        painter.setBrush(QBrush(QColor("#d0d3d8")))
+        painter.drawRoundedRect(QRectF(214.0, 254.0, 12.0, 5.0), 2.5, 2.5)
+
+    def _draw_wii_face(self, painter: QPainter, buttons: set[str],
+                       led: QColor) -> None:
+        # Ventana IR superior.
+        painter.setPen(QPen(QColor("#7b818a"), 1.0))
+        painter.setBrush(QBrush(QColor("#15171b")))
+        painter.drawRoundedRect(QRectF(203.0, 24.0, 34.0, 12.0), 4.0, 4.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#3a4048")))
+        painter.drawEllipse(QPointF(213.0, 30.0), 3.0, 2.4)
+        painter.drawEllipse(QPointF(227.0, 30.0), 3.0, 2.4)
+
+        # Boton de encendido.
+        power = QPointF(220.0, 48.0)
+        painter.setPen(QPen(QColor("#9aa0a8"), 1.0))
+        painter.setBrush(QBrush(QColor("#e2e4e8")))
+        painter.drawEllipse(power, 5.2, 5.2)
+        painter.setPen(QPen(QColor("#e5484d"), 1.2,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(QRectF(power.x() - 2.6, power.y() - 2.8, 5.2, 5.2),
+                        40 * 16, 280 * 16)
+        painter.drawLine(QPointF(power.x(), power.y() - 3.4),
+                         QPointF(power.x(), power.y() + 0.2))
+
+        # D-pad en cruz.
+        cx, cy = 220.0, 82.0
+        arm_w, arm_len, gap = 15.0, 17.0, 4.0
+        hx, hy = self._state.hat
+        arms = (
+            (QRectF(cx - arm_w / 2, cy - gap - arm_len, arm_w, arm_len),
+             hy < 0, "up"),
+            (QRectF(cx - arm_w / 2, cy + gap, arm_w, arm_len),
+             hy > 0, "down"),
+            (QRectF(cx - gap - arm_len, cy - arm_w / 2, arm_len, arm_w),
+             hx < 0, "left"),
+            (QRectF(cx + gap, cy - arm_w / 2, arm_len, arm_w),
+             hx > 0, "right"),
+        )
+        for rect, active, direction in arms:
+            self._wii_key(painter, rect, active)
+            self._wii_chevron(painter, rect, direction, active)
+        painter.setPen(QPen(QColor("#b9bdc4"), 1.0))
+        painter.setBrush(QBrush(QColor("#e6e8eb")))
+        painter.drawRoundedRect(QRectF(cx - gap, cy - gap, gap * 2, gap * 2),
+                                2.0, 2.0)
+
+        # Boton A grande.
+        self._wii_round(painter, QPointF(220.0, 132.0), 18.0, "A",
+                        "a" in buttons, font_size=13)
+
+        # Altavoz (rejilla de puntos).
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#a9adb4")))
+        for row in range(3):
+            for col in range(4):
+                painter.drawEllipse(
+                    QPointF(212.0 + col * 5.4, 159.0 + row * 5.0), 1.2, 1.2)
+
+        # Fila - / Home / +.
+        self._wii_pill(painter, QRectF(197.0, 181.0, 15.0, 11.0),
+                       "minus" in buttons, "-")
+        home = QPointF(220.0, 186.0)
+        self._wii_round(painter, home, 8.5, "", "home" in buttons)
+        painter.setPen(QPen(QColor("#111318") if "home" in buttons
+                            else QColor("#5b626b"), 1.2,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        house = QPainterPath()
+        house.moveTo(home.x() - 4.0, home.y() + 0.5)
+        house.lineTo(home.x(), home.y() - 3.5)
+        house.lineTo(home.x() + 4.0, home.y() + 0.5)
+        house.lineTo(home.x() + 4.0, home.y() + 3.5)
+        house.lineTo(home.x() - 4.0, home.y() + 3.5)
+        house.closeSubpath()
+        painter.drawPath(house)
+        self._wii_pill(painter, QRectF(228.0, 181.0, 15.0, 11.0),
+                       "plus" in buttons, "+")
+
+        # Botones 1 y 2 (2 un poco mas abajo, como en el mando real).
+        self._wii_round(painter, QPointF(206.0, 212.0), 10.5, "1",
+                        "one" in buttons)
+        self._wii_round(painter, QPointF(234.0, 224.0), 10.5, "2",
+                        "two" in buttons)
+
+        # LEDs de jugador: el primero encendido con el color del LED.
+        for index in range(4):
+            rect = QRectF(202.0 + index * 10.0, 240.0, 6.0, 4.0)
+            if index == 0:
+                painter.setPen(QPen(led, 1.0))
+                painter.setBrush(QBrush(led))
+            else:
+                painter.setPen(QPen(QColor("#b6bac1"), 1.0))
+                painter.setBrush(QBrush(QColor("#d6d9de")))
+            painter.drawRoundedRect(rect, 1.5, 1.5)
+
+    def _wii_key(self, painter: QPainter, rect: QRectF,
+                 active: bool) -> None:
+        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if active:
+            grad.setColorAt(0.0, self.COL_ACCENT.lighter(130))
+            grad.setColorAt(1.0, self.COL_ACCENT.darker(130))
+        else:
+            grad.setColorAt(0.0, QColor("#ffffff"))
+            grad.setColorAt(1.0, QColor("#cfd3d9"))
+        path = QPainterPath()
+        path.addRoundedRect(rect, 3.0, 3.0)
+        painter.setPen(QPen(self.COL_ACCENT if active
+                            else QColor("#9aa0a8"), 1.1))
+        painter.setBrush(QBrush(grad))
+        painter.drawPath(path)
+
+    def _wii_chevron(self, painter: QPainter, rect: QRectF,
+                     direction: str, active: bool) -> None:
+        c = rect.center()
+        painter.setPen(QPen(QColor("#ffffff") if active
+                            else QColor("#7d838c"), 1.6,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        chev = QPainterPath()
+        if direction == "up":
+            chev.moveTo(c.x() - 3.5, c.y() + 1.2)
+            chev.lineTo(c.x(), c.y() - 2.4)
+            chev.lineTo(c.x() + 3.5, c.y() + 1.2)
+        elif direction == "down":
+            chev.moveTo(c.x() - 3.5, c.y() - 1.2)
+            chev.lineTo(c.x(), c.y() + 2.4)
+            chev.lineTo(c.x() + 3.5, c.y() - 1.2)
+        elif direction == "left":
+            chev.moveTo(c.x() + 1.2, c.y() - 3.5)
+            chev.lineTo(c.x() - 2.4, c.y())
+            chev.lineTo(c.x() + 1.2, c.y() + 3.5)
+        else:
+            chev.moveTo(c.x() - 1.2, c.y() - 3.5)
+            chev.lineTo(c.x() + 2.4, c.y())
+            chev.lineTo(c.x() - 1.2, c.y() + 3.5)
+        painter.drawPath(chev)
+
+    def _wii_round(self, painter: QPainter, center: QPointF, radius: float,
+                   label: str, active: bool, font_size: int = 10) -> None:
+        painter.setPen(QPen(QColor("#8e949d"), 1.2))
+        grad = QRadialGradient(center.x() - 2.0, center.y() - 2.0,
+                               radius * 1.4)
+        if active:
+            grad.setColorAt(0.0, self.COL_ACCENT.lighter(140))
+            grad.setColorAt(1.0, self.COL_ACCENT.darker(140))
+        else:
+            grad.setColorAt(0.0, QColor("#ffffff"))
+            grad.setColorAt(0.6, QColor("#e6e8ec"))
+            grad.setColorAt(1.0, QColor("#c8ccd2"))
+        painter.setBrush(QBrush(grad))
+        painter.drawEllipse(center, radius, radius)
+        if label:
+            painter.setPen(QPen(QColor("#ffffff") if active
+                                else QColor("#4a5059")))
+            painter.setFont(QFont("Sans", font_size, QFont.Weight.Bold))
+            painter.drawText(QRectF(center.x() - radius,
+                                    center.y() - radius,
+                                    radius * 2.0, radius * 2.0),
+                             Qt.AlignmentFlag.AlignCenter, label)
+
+    def _wii_pill(self, painter: QPainter, rect: QRectF,
+                  active: bool, label: str) -> None:
+        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        if active:
+            grad.setColorAt(0.0, self.COL_ACCENT.lighter(130))
+            grad.setColorAt(1.0, self.COL_ACCENT.darker(130))
+        else:
+            grad.setColorAt(0.0, QColor("#ffffff"))
+            grad.setColorAt(1.0, QColor("#cfd3d9"))
+        painter.setPen(QPen(self.COL_ACCENT if active
+                            else QColor("#9aa0a8"), 1.1))
+        painter.setBrush(QBrush(grad))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+        painter.setPen(QPen(QColor("#ffffff") if active
+                            else QColor("#4a5059")))
+        painter.setFont(QFont("Sans", 8, QFont.Weight.Bold))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+
+    # -- vista Xbox -------------------------------------------------------
     def _draw_xbox_shell(self, painter: QPainter) -> None:
         # Silueta inspirada en un mando Xbox: hombros anchos, asas ergonomicas
         # que bajan hacia afuera y hueco inferior central.

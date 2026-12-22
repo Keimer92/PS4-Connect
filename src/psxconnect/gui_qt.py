@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import (bluetooth, config, diagnostics, i18n, pads, service, singleton,
-               theme, xbox)
+               theme, wiimote, xbox)
 from .controller_view import (
     ControllerState,
     ControllerView,
@@ -74,6 +74,12 @@ ALL_BUTTONS = {
     "cross", "circle", "square", "triangle",
     "l1", "r1", "l2", "r2", "share", "options",
     "l3", "r3", "ps", "touchpad", "up", "down", "left", "right",
+}
+
+# Botones del Wiimote que expone hid-wiimote por evdev.
+WII_BUTTONS = {
+    "a", "b", "one", "two", "home", "plus", "minus",
+    "up", "down", "left", "right",
 }
 
 
@@ -373,7 +379,9 @@ class PadTab(QWidget):
         self.device_path = device_path
         self.layout = layout
         self.title = title
-        self.is_xbox = bool(device_path)
+        self.is_xbox = layout == "xbox"
+        self.is_wii = layout == "wii"
+        self.button_names = WII_BUTTONS if self.is_wii else ALL_BUTTONS
         self._state = ControllerState()
         self._drift_samples: list[ControllerState] = []
         self._drift_active = False
@@ -431,7 +439,7 @@ class PadTab(QWidget):
         self.reader.connection_changed.connect(self._on_connection)
         self.reader.start()
         self.rumble = (RumblePlayer(self.device_path)
-                       if self.is_xbox else None)
+                       if self.is_xbox or self.is_wii else None)
 
     # -- construccion -----------------------------------------------------
     def _metrics_row(self) -> QHBoxLayout:
@@ -440,36 +448,48 @@ class PadTab(QWidget):
 
         buttons_card, self.buttons_value, buttons_layout = _metric_card(
             i18n.tr("buttons_title"))
-        self.buttons_value.setText(f"0/{len(ALL_BUTTONS)}")
+        self.buttons_value.setText(f"0/{len(self.button_names)}")
         sub = QLabel(i18n.tr("buttons_sub"))
         sub.setObjectName("muted")
         buttons_layout.addWidget(sub)
         buttons_layout.addStretch(1)
         row.addWidget(buttons_card, 1)
 
-        sticks_card, self.sticks_value, sticks_layout = _metric_card(
-            i18n.tr("sticks_title"))
-        self.sticks_value.setStyleSheet("font-size: 19px; font-weight: 700;")
-        sticks_sub = QLabel(i18n.tr("sticks_sub"))
-        sticks_sub.setObjectName("muted")
-        sticks_layout.addWidget(sticks_sub)
-        sticks_layout.addStretch(1)
-        row.addWidget(sticks_card, 1)
+        if self.is_wii:
+            dpad_card, self.dpad_value, dpad_layout = _metric_card(
+                i18n.tr("wii_dpad_title"))
+            self.dpad_value.setStyleSheet("font-size: 19px; font-weight: 700;")
+            self.dpad_value.setText(i18n.tr("wii_dpad_center"))
+            dpad_sub = QLabel(i18n.tr("wii_dpad_sub"))
+            dpad_sub.setObjectName("muted")
+            dpad_layout.addWidget(dpad_sub)
+            dpad_layout.addStretch(1)
+            row.addWidget(dpad_card, 1)
+        else:
+            sticks_card, self.sticks_value, sticks_layout = _metric_card(
+                i18n.tr("sticks_title"))
+            self.sticks_value.setStyleSheet("font-size: 19px; font-weight: 700;")
+            sticks_sub = QLabel(i18n.tr("sticks_sub"))
+            sticks_sub.setObjectName("muted")
+            sticks_layout.addWidget(sticks_sub)
+            sticks_layout.addStretch(1)
+            row.addWidget(sticks_card, 1)
 
-        trig_card, self.triggers_value, trig_layout = _metric_card(
-            i18n.tr("triggers_title"))
-        self.triggers_value.setText("L2 0% R2 0%")
-        self.triggers_value.setStyleSheet("font-size: 17px; font-weight: 700;")
-        self.l2_bar = QProgressBar()
-        self.r2_bar = QProgressBar()
-        for bar in (self.l2_bar, self.r2_bar):
-            bar.setObjectName("gauge")
-            bar.setRange(0, 100)
-            bar.setTextVisible(False)
-        trig_layout.addLayout(self._bar_row("L2", self.l2_bar))
-        trig_layout.addLayout(self._bar_row("R2", self.r2_bar))
-        trig_layout.addStretch(1)
-        row.addWidget(trig_card, 1)
+            trig_card, self.triggers_value, trig_layout = _metric_card(
+                i18n.tr("triggers_title"))
+            self.triggers_value.setText("L2 0% R2 0%")
+            self.triggers_value.setStyleSheet(
+                "font-size: 17px; font-weight: 700;")
+            self.l2_bar = QProgressBar()
+            self.r2_bar = QProgressBar()
+            for bar in (self.l2_bar, self.r2_bar):
+                bar.setObjectName("gauge")
+                bar.setRange(0, 100)
+                bar.setTextVisible(False)
+            trig_layout.addLayout(self._bar_row("L2", self.l2_bar))
+            trig_layout.addLayout(self._bar_row("R2", self.r2_bar))
+            trig_layout.addStretch(1)
+            row.addWidget(trig_card, 1)
 
         bat_card, bat_value, bat_layout = _metric_card(i18n.tr("battery_title"))
         bat_value.hide()
@@ -496,6 +516,10 @@ class PadTab(QWidget):
     def _bottom_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(12)
+        if self.is_wii:
+            # El Wiimote no tiene sticks: no hay test de drift.
+            row.addWidget(self._motors_card(), 1)
+            return row
         row.addWidget(self._drift_card(), 1)
         row.addWidget(self._motors_card(), 1)
         return row
@@ -588,8 +612,6 @@ class PadTab(QWidget):
         previous = self._state
         self._state = state
         self.view.set_state(state)
-        for name, label in self.axis_labels.items():
-            label.setText(str(getattr(state, name)))
 
         pressed = set(state.buttons)
         if state.hat[0] > 0:
@@ -600,18 +622,36 @@ class PadTab(QWidget):
             pressed.add("down")
         elif state.hat[1] < 0:
             pressed.add("up")
-        if state.l2 > 20:
-            pressed.add("l2")
-        if state.r2 > 20:
-            pressed.add("r2")
+        if not self.is_wii:
+            if state.l2 > 20:
+                pressed.add("l2")
+            if state.r2 > 20:
+                pressed.add("r2")
         new_pressed = pressed - self._tested
         self._tested |= pressed
-        self.buttons_value.setText(f"{len(self._tested)}/{len(ALL_BUTTONS)}")
+        self.buttons_value.setText(
+            f"{len(self._tested)}/{len(self.button_names)}")
 
         # Lleva la pestana de este mando al frente cuando se pulsa algo nuevo.
         if should_activate_tab(previous, state):
             self.activity.emit()
 
+        if self.is_wii:
+            directions = []
+            if state.hat[1] < 0:
+                directions.append("↑")
+            if state.hat[1] > 0:
+                directions.append("↓")
+            if state.hat[0] < 0:
+                directions.append("←")
+            if state.hat[0] > 0:
+                directions.append("→")
+            self.dpad_value.setText(" ".join(directions)
+                                    or i18n.tr("wii_dpad_center"))
+            return
+
+        for name, label in self.axis_labels.items():
+            label.setText(str(getattr(state, name)))
         left = math.hypot(state.lx - 128, state.ly - 128) / 127.0
         right = math.hypot(state.rx - 128, state.ry - 128) / 127.0
         self.sticks_value.setText(f"L {left:.2f} R {right:.2f}")
@@ -638,7 +678,8 @@ class PadTab(QWidget):
         _set_chip(self.connection_label, connected)
         if not connected:
             self.view.set_state(ControllerState())
-            self.drift_graph.clear()
+            if not self.is_wii:
+                self.drift_graph.clear()
             self._battery = (-1, "unknown")
             self._update_battery()
 
@@ -648,6 +689,12 @@ class PadTab(QWidget):
 
     def _battery_tick(self) -> None:
         if not self._connected or self.is_xbox:
+            return
+        if self.is_wii:
+            percent = wiimote.battery_percent(self.mac)
+            if percent is not None:
+                self._battery = (percent, "discharging")
+                self._update_battery()
             return
         data = pads.get_battery(self.mac)
         if data is not None:
@@ -697,6 +744,9 @@ class PadTab(QWidget):
 
     def _send_rumble(self, left: int, right: int, millis: int) -> None:
         if self.rumble is not None:
+            if self.is_wii:
+                # El Wiimote tiene un solo motor.
+                left = right = max(left, right)
             ok = self.rumble.play(left, right, millis)
             QTimer.singleShot(millis + 20, self.rumble.stop)
             self.motors_result.setText(
@@ -746,7 +796,7 @@ class MainWindow(QMainWindow):
         self.tray_menu: QMenu | None = None
         self.pad_tabs: dict[str, PadTab] = {}
         self._tab_order: dict[str, int] = {}
-        self._next_order = {"ps4": 1, "xbox": 1}
+        self._next_order = {"ps4": 1, "xbox": 1, "wii": 1}
         self._placeholder: QLabel | None = None
         self._silent_worker: SilentPadWatcher | None = None
         self._silent_paths: set[str] = set()
@@ -884,6 +934,7 @@ class MainWindow(QMainWindow):
         self.userspace_value = QLabel("-")
         self.led_value = QLabel("-")
         self.xbox_value = QLabel("-")
+        self.wii_value = QLabel("-")
         self.led_swatch = _swatch("444444", 18)
 
         rows = [
@@ -893,6 +944,7 @@ class MainWindow(QMainWindow):
             (i18n.tr("status_userspace"), self.userspace_value),
             (i18n.tr("status_led"), self._hbox(self.led_swatch, self.led_value)),
             (i18n.tr("status_xbox"), self.xbox_value),
+            (i18n.tr("status_wii"), self.wii_value),
         ]
         for i, (label, widget) in enumerate(rows):
             key = QLabel(label)
@@ -948,7 +1000,6 @@ class MainWindow(QMainWindow):
 
         actions = [
             (i18n.tr("action_test"), self.action_test, "primary"),
-            (i18n.tr("action_pair"), self.action_pair, ""),
             (i18n.tr("action_diagnose"), self.action_diagnose, ""),
             (i18n.tr("action_uninstall"), self._uninstall, "danger"),
         ]
@@ -978,7 +1029,15 @@ class MainWindow(QMainWindow):
     def sync_tabs(self) -> None:
         current = pads.list_pads()
         xbox_devices = {f"xbox:{d.path}": d for d in xbox.event_devices()}
-        keys = set(current) | set(xbox_devices)
+        # hid-wiimote no publica la MAC en uniq: se asocian por orden los
+        # Wiimotes conectados (BlueZ) con sus entradas evdev del kernel.
+        wii_macs = [d.mac for d in bluetooth.connected_wiimotes()]
+        wii_devices = {
+            f"wii:{mac}": (mac, event)
+            for mac, event in zip(sorted(wii_macs),
+                                  wiimote.event_devices())
+        }
+        keys = set(current) | set(xbox_devices) | set(wii_devices)
         for key in list(self.pad_tabs):
             if key in keys:
                 continue
@@ -1009,6 +1068,17 @@ class MainWindow(QMainWindow):
                 tab.activity.connect(lambda t=tab: self._activate_tab(t))
                 self.pad_tabs[key] = tab
                 self.tabs.addTab(tab, "")
+        for key in sorted(wii_devices):
+            if key not in self.pad_tabs:
+                if key not in self._tab_order:
+                    self._tab_order[key] = self._next_order["wii"]
+                    self._next_order["wii"] += 1
+                mac, event = wii_devices[key]
+                tab = PadTab(mac=mac, device_path=event.path, layout="wii",
+                             title=event.name)
+                tab.activity.connect(lambda t=tab: self._activate_tab(t))
+                self.pad_tabs[key] = tab
+                self.tabs.addTab(tab, "")
 
         if self.pad_tabs:
             if self._placeholder is not None:
@@ -1018,11 +1088,14 @@ class MainWindow(QMainWindow):
                 self._placeholder.deleteLater()
                 self._placeholder = None
             ps4_keys = sorted((k for k in self.pad_tabs
-                               if not k.startswith("xbox:")),
+                               if not k.startswith(("xbox:", "wii:"))),
                               key=lambda k: self._tab_order[k])
             xbox_keys = sorted((k for k in self.pad_tabs
                                 if k.startswith("xbox:")),
                                key=lambda k: self._tab_order[k])
+            wii_keys = sorted((k for k in self.pad_tabs
+                               if k.startswith("wii:")),
+                              key=lambda k: self._tab_order[k])
             for mac in ps4_keys:
                 tab = self.pad_tabs[mac]
                 index = self.tabs.indexOf(tab)
@@ -1035,12 +1108,18 @@ class MainWindow(QMainWindow):
                 self.tabs.setTabText(
                     index, i18n.tr("tab_xbox", n=self._tab_order[key]))
                 self.tabs.setTabToolTip(index, xbox_devices[key].label)
+            for key in wii_keys:
+                tab = self.pad_tabs[key]
+                index = self.tabs.indexOf(tab)
+                self.tabs.setTabText(
+                    index, i18n.tr("tab_wii", n=self._tab_order[key]))
+                self.tabs.setTabToolTip(index, wii_devices[key][0])
         elif self._placeholder is None:
             self._placeholder = QLabel(i18n.tr("tab_no_pad"))
             self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.tabs.addTab(self._placeholder, i18n.tr("tab_no_pad"))
 
-        self._update_header(current, bool(xbox_devices))
+        self._update_header(current, bool(xbox_devices), bool(wii_devices))
         self._update_led_views()
         self._start_silent_check(bool(xbox_devices))
 
@@ -1080,14 +1159,22 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(tab)
 
     def _update_header(self, current: dict[str, str],
-                       xbox_present: bool = False) -> None:
-        connected = bool(current) or xbox_present
+                       xbox_present: bool = False,
+                       wii_present: bool = False) -> None:
+        connected = bool(current) or xbox_present or wii_present
         if connected:
             self.header_chip.setText(i18n.tr("status_connected_chip"))
             if current:
                 mac = sorted(current)[0]
                 percent, status = pads.get_battery(mac) or (-1, "unknown")
                 self.header_battery.set_battery(percent, status)
+            elif wii_present:
+                wiimotes = bluetooth.connected_wiimotes()
+                mac = wiimotes[0].mac if wiimotes else ""
+                percent = wiimote.battery_percent(mac)
+                self.header_battery.set_battery(
+                    percent if percent is not None else -1,
+                    "discharging" if percent is not None else "unknown")
             else:
                 self.header_battery.set_battery(-1, "unknown")
         else:
@@ -1220,6 +1307,17 @@ class MainWindow(QMainWindow):
         else:
             self.xbox_value.setText(i18n.tr("status_xbox_missing"))
             self.xbox_value.setToolTip("")
+        wii_devices = wiimote.detect()
+        if wii_devices:
+            self.wii_value.setText(", ".join(d.name for d in wii_devices))
+            self.wii_value.setToolTip(
+                "\n".join(d.label for d in wii_devices))
+        elif wiimote.driver_available():
+            self.wii_value.setText(i18n.tr("status_wii_ready"))
+            self.wii_value.setToolTip("")
+        else:
+            self.wii_value.setText(i18n.tr("status_wii_missing"))
+            self.wii_value.setToolTip("")
         self.sync_tabs()
 
     def _led_qcolor(self) -> QColor | None:
@@ -1354,10 +1452,6 @@ class MainWindow(QMainWindow):
     def action_test(self) -> None:
         self._run(service.command("test") + ["--seconds", "25"],
                   i18n.tr("test_running"), i18n.tr("action_test"))
-
-    def action_pair(self) -> None:
-        self._run(service.command("pair"), i18n.tr("pair_running"),
-                  i18n.tr("action_pair"))
 
     def action_diagnose(self) -> None:
         self._run_function(diagnostics.diagnose_items,

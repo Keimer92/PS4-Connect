@@ -9,6 +9,11 @@ APP_NAME = "PSX Connect"
 APP_ID = "psx-connect"
 SERVICE = f"{APP_ID}.service"
 
+# Carpeta de datos de usuario: nombre visible de la app (regla universal de
+# Compass Go), no el identificador. APP_ID se reserva para servicio, paquetes
+# y archivos .desktop.
+APP_DIR_NAME = APP_NAME
+
 # Instalacion anterior (script bash). Se migra al instalar.
 LEGACY_APP_ID = "ps4-autoconnect"
 LEGACY_SERVICE = f"{LEGACY_APP_ID}.service"
@@ -30,10 +35,10 @@ STATE_HOME = _xdg("XDG_STATE_HOME", HOME / ".local" / "state")
 
 BIN_DIR = Path(os.environ.get("XDG_BIN_HOME") or HOME / ".local" / "bin")
 
-CONFIG_DIR = CONFIG_HOME / APP_ID
+CONFIG_DIR = CONFIG_HOME / APP_DIR_NAME
 CONFIG_FILE = CONFIG_DIR / "config"
 
-STATE_DIR = STATE_HOME / APP_ID
+STATE_DIR = STATE_HOME / APP_DIR_NAME
 LOG_FILE = STATE_DIR / "auto.log"
 BRIDGE_TEST_LOG = STATE_DIR / "bridge-test.log"
 
@@ -55,6 +60,12 @@ LEGACY_UNIT_FILE = UNIT_DIR / LEGACY_SERVICE
 LEGACY_BIN = BIN_DIR / LEGACY_APP_ID
 LEGACY_BRIDGE_BIN = BIN_DIR / "ps4-hid-bridge"
 LEGACY_DESKTOP_FILE = APPS_DIR / f"{LEGACY_APP_ID}.desktop"
+
+# Carpetas anteriores con el identificador (psx-connect, ps4-connect) que se
+# migran a APP_DIR_NAME al instalar.
+IDENTIFIER_CONFIG_DIR = CONFIG_HOME / APP_ID
+IDENTIFIER_CONFIG_FILE = IDENTIFIER_CONFIG_DIR / "config"
+IDENTIFIER_STATE_DIR = STATE_HOME / APP_ID
 
 # Datos de la version anterior ("PS4 Connect") que se migran al instalar.
 PREVIOUS_CONFIG_DIR = CONFIG_HOME / PREVIOUS_APP_ID

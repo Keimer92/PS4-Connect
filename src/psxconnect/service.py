@@ -251,14 +251,43 @@ def migrate_legacy_config() -> bool:
 
 
 def migrate_previous_app() -> bool:
-    """Conserva la configuracion de la version anterior ("PS4 Connect")."""
-    previous = paths.PREVIOUS_CONFIG_FILE
-    if paths.CONFIG_FILE.exists() or not previous.exists():
+    """Conserva la configuracion de la version anterior ("PS4 Connect" o la
+    carpeta con el identificador psx-connect)."""
+    for source, label in (
+        (paths.CONFIG_HOME / paths.APP_ID / "config", paths.APP_ID),
+        (paths.PREVIOUS_CONFIG_DIR / "config", paths.PREVIOUS_APP_ID),
+    ):
+        if paths.CONFIG_FILE.exists():
+            return False
+        if not source.exists():
+            continue
+        paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, paths.CONFIG_FILE)
+        log(f"configuracion migrada desde {label}")
+        return True
+    return False
+
+
+def migrate_previous_state() -> bool:
+    """Mueve el estado (pads, bateria, locks) de la carpeta antigua con el
+    identificador a la carpeta con el nombre de la app."""
+    if paths.STATE_DIR.exists():
         return False
-    paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(previous, paths.CONFIG_FILE)
-    log(f"configuracion migrada desde {paths.PREVIOUS_APP_ID}")
-    return True
+    for source in (paths.STATE_HOME / paths.APP_ID, paths.PREVIOUS_STATE_DIR):
+        if not source.exists():
+            continue
+        try:
+            paths.STATE_DIR.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(paths.STATE_DIR)
+            return True
+        except OSError:
+            try:
+                shutil.copytree(source, paths.STATE_DIR)
+                shutil.rmtree(source, ignore_errors=True)
+                return True
+            except OSError:
+                continue
+    return False
 
 
 def cleanup_legacy() -> list[Path]:
@@ -298,6 +327,7 @@ def install() -> int:
         log("aviso: no se pudo precargar xpad (los mandos Xbox pueden "
             "reenumerarse como PlayStation en el primer enchufe)")
 
+    migrate_previous_state()
     for directory in (paths.BIN_DIR, paths.UNIT_DIR, paths.APPS_DIR,
                       paths.AUTOSTART_DIR, paths.STATE_DIR, paths.CONFIG_DIR):
         directory.mkdir(parents=True, exist_ok=True)

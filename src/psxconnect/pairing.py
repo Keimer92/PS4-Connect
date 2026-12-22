@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from . import bluetooth, hid, inputdev
+from . import bluetooth, hid, inputdev, wiimote
 from .log import log
 
 
@@ -72,6 +72,20 @@ def commit_pairing(mac: str) -> bool:
     return reports > 0
 
 
+def attempt_wiimotes(seconds: int = 12) -> bool:
+    """Busca Wiimotes en modo descubrible, los empareja/conecta.
+
+    El escaneo es solo BR/EDR (no usan Bluetooth LE). `wiimote.connect`
+    empareja con autopair si hace falta (boton SYNC) y luego conecta.
+    """
+    for device in bluetooth.scan_wiimotes(seconds):
+        log(f"Wiimote en modo descubrible ({device.mac})")
+        if wiimote.connect(device.mac):
+            log(f"Wiimote conectado ({device.mac})")
+            return True
+    return False
+
+
 def attempt_once(allow_scan: bool = True) -> bool:
     """Un intento completo: usar la clave guardada o crear una que persista."""
     # Mando enchufado por USB: ya funciona por cable. No forzar el enlace
@@ -101,9 +115,22 @@ def attempt_once(allow_scan: bool = True) -> bool:
 
     # 3) Mando anunciandose (modo emparejamiento). Si ya tenia clave pero no
     #    conecta, el clon no la guardo: hay que re-emparejar con HID.
+    #    Los Wiimotes van primero: se emparejan con autopair (SYNC) y se
+    #    conectan sin el flujo HID de los clones PS4.
     if not allow_scan:
         return False
-    for mac in bluetooth.scan_controllers():
+    devices = bluetooth.scan_devices()
+    for device in devices:
+        if not bluetooth.is_wiimote_device(device.name, device.modalias):
+            continue
+        log(f"Wiimote en modo descubrible ({device.mac})")
+        if wiimote.connect(device.mac):
+            log(f"Wiimote conectado ({device.mac})")
+            return True
+    for device in devices:
+        if not bluetooth.is_ps4_device(device.name, device.modalias):
+            continue
+        mac = device.mac
         if bluetooth.is_paired(mac):
             log(f"{mac} se anuncia pero no conecta; re-emparejando")
         else:

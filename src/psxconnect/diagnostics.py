@@ -7,9 +7,9 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import bluetooth, paths, xbox
+from . import bluetooth, paths, wiimote, xbox
 from .config import load as load_config
-from .inputdev import working_controller_mac
+from .inputdev import working_controller_mac, working_wiimote_mac
 from .service import (bridge_command, is_active, is_enabled,
                       userspacehid_ok)
 
@@ -73,6 +73,7 @@ def status_items() -> list[tuple[str, str, bool | None]]:
         controller = f"{paired[0]} (no operativo)"
     else:
         controller = "Ninguno"
+    wii_rows = wiimote.status_items()
     return [
         ("Servicio", "Activo" if active else "Inactivo", active),
         ("Arranque automatico",
@@ -87,6 +88,7 @@ def status_items() -> list[tuple[str, str, bool | None]]:
         ("Soporte Xbox",
          "xpad cargado" if xbox.xpad_loaded() else "xpad no cargado",
          xbox.xpad_loaded()),
+        *wii_rows,
     ]
 
 
@@ -128,6 +130,14 @@ def diagnose_items() -> list[tuple[str, str, bool | None]]:
          "Configurada" if xbox.preload_configured() else "No configurada",
          xbox.preload_configured()),
         ("Datos de mandos Xbox", *_xbox_data_state()),
+        ("Soporte Wii",
+         "hid_wiimote cargado" if wiimote.driver_loaded()
+         else ("disponible (se carga al conectar)"
+               if wiimote.driver_available() else "no disponible"),
+         wiimote.driver_loaded() or wiimote.driver_available()),
+        ("Mandos Wii",
+         ", ".join(d.name for d in wiimote.detect()) or "Ninguno",
+         bool(wiimote.detect())),
         ("Registro", str(paths.LOG_FILE), None),
     ]
 
@@ -146,10 +156,14 @@ def status_text() -> str:
         f"Color LED: {led}",
         f"Soporte Xbox: {'xpad cargado' if xbox.xpad_loaded() else 'xpad no cargado'}"
         f" · precarga {'configurada' if xbox.preload_configured() else 'no configurada'}",
+        f"Soporte Wii: {wiimote.summary()}",
         f"Config:    {paths.CONFIG_FILE}",
         "",
     ]
     mac = working_controller_mac(bluetooth_only=True)
+    wii_mac = working_wiimote_mac()
+    if wii_mac:
+        out.append(f"MANDO WII OPERATIVO POR BLUETOOTH AHORA: {wii_mac}")
     if mac:
         out.append(f"MANDO OPERATIVO POR BLUETOOTH AHORA: {mac}")
         out.append(_info_lines(mac))
@@ -207,6 +221,24 @@ def diagnose_report() -> str:
             f"  - {d.label}" for d in silent]
         out.append("    Desenchufa y vuelve a enchufar el cable USB una vez.")
     out.append("")
+    wii_devices = wiimote.detect()
+    if wiimote.driver_loaded():
+        wii_driver = "cargado"
+    elif wiimote.driver_available():
+        wii_driver = "disponible (se carga al conectar)"
+    else:
+        wii_driver = "NO disponible"
+    out += [
+        "SOPORTE WII (Wiimote / Wii U Pro)",
+        "---------------------------------",
+        f"hid-wiimote: {wii_driver}",
+        "Conexion: pulsar el boton rojo SYNC; BlueZ empareja con autopair.",
+    ]
+    if wii_devices:
+        out += [f"  - {d.label} ({d.uniq or 'sin MAC'})" for d in wii_devices]
+    else:
+        out.append("  (ningun mando Wii detectado)")
+    out.append("")
     if mac:
         out += [f"MANDO DETECTADO: {mac}", "----------------------",
                 bluetooth.info(mac).rstrip(), ""]
@@ -215,7 +247,7 @@ def diagnose_report() -> str:
     events = _run(["journalctl", "--no-pager", "-n", "4000"], timeout=30)
     pattern = re.compile(
         r"bluedevilwizard|DB:12|Wireless Controller|HIDP|security block|"
-        r"Authentication Failure|input.*connect", re.I)
+        r"Authentication Failure|input.*connect|Nintendo RVL|Wiimote", re.I)
     out += ["EVENTOS RECIENTES DE BLUETOOTH", "------------------------------",
             "\n".join([line for line in events.splitlines()
                        if pattern.search(line)][-25:]) or "(sin eventos)",

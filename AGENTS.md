@@ -22,7 +22,7 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 ## Estado actual
 
 - Fases 1-3 hechas: paquete Python + CLI + tests, RPM con udev/polkit, GUI Qt.
-- 104 tests (`python3 -m unittest discover -s tests`).
+- 132 tests (`python3 -m unittest discover -s tests`).
 - Instalado en el sistema del autor con `pip install --user .` y servicio de
   usuario `psx-connect.service`.
 - El RPM se genera en `rpmbuild/RPMS/noarch/psx-connect-*.rpm`.
@@ -47,6 +47,7 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
 | `psxconnect.graphs` | Graficas en tiempo real (drift y motores) |
 | `psxconnect.singleton` | Bloqueo de instancia unica (puente y GUI) |
 | `psxconnect.xbox` | Deteccion de mandos Xbox y precarga de `xpad` |
+| `psxconnect.wiimote` | Deteccion y conexion de Wiimote / Wii U Pro (`hid-wiimote`) |
 | `psxconnect.i18n` | Traducciones es/en |
 
 ## Decisiones clave (no las reviertas sin motivo)
@@ -108,6 +109,35 @@ emparejamiento del clon y traduce los informes HID a un gamepad estandar.
   -32768..32767 en los sticks); la vista tiene un modo `xbox` con el dibujo
   del mando Xbox, y las pestanas conservan su numero (1, 2...) mientras la
   aplicacion sigue abierta.
+- Mandos Wii (Wiimote / Wii U Pro / clones): el kernel los lleva con
+  `hid-wiimote`, que crea la entrada evdev "Nintendo Wii Remote" (y
+  "Nintendo Wii Remote Pro Controller" para el Pro; acelerometro, IR y
+  extensiones son entradas aparte). PSX Connect **no** les abre canales HID
+  ni crea gamepad virtual: solo los detecta, empareja/conecta y muestra en
+  estado y diagnostico (`psxconnect.wiimote`, `psxconnect wii`). BlueZ exige
+  por defecto `ClassicBondedOnly=true`: un Wiimote **debe** estar emparejado.
+  No usa SSP sino el PIN legacy unico (la direccion del adaptador), que el
+  plugin `autopair` de BlueZ responde solo cuando el mando se pone en modo
+  emparejamiento con el **boton rojo SYNC** (tapa de las pilas). Con `1+2`
+  no se empareja ni reconecta; solo funcionaria con `ClassicBondedOnly=false`
+  y `connect` sin `pair` (se intenta como respaldo). `wiimote.pair` usa
+  `bluetoothctl --agent NoInputNoOutput pair` para que un intento fallido no
+  se quede pidiendo PIN; si ya esta emparejado, `connect` solo conecta.
+  El escaneo va por BR/EDR (`scan bredr`), no por LE.
+  `pairing.attempt_once` escanea una vez y conecta Wiimotes antes de intentar
+  emparejar PS4; el daemon sigue buscando Wiimotes cada `scan_interval`
+  aunque haya un PS4 conectado (va en un hilo aparte). Las entradas de
+  extension tambien empiezan por "Nintendo Wii Remote", por eso
+  `wiimote.MAIN_INPUT_RE` solo acepta el mando principal. En sysfs, un
+  adaptador Bluetooth USB cuelga de `/usbX/.../bluetooth/hci0`, por lo que
+  `bluetooth_only` comprueba `/bluetooth/` y no la ausencia de `/usb`.
+  La GUI tiene una pestana propia (`layout="wii"` en `PadTab`, dibujo en
+  `ControllerView._paint_wii`): muestra el Wiimote, D-pad, A/B, 1/2, Home,
+  +/- y el estado de bateria (`wiimote.battery_percent` lee
+  `wiimote_battery_*` de power_supply), con vibracion por force feedback.
+  Capacidades evdev reales de `event22`: KEY_UP/LEFT/RIGHT/DOWN, BTN_1/BTN_2,
+  BTN_A/BTN_B, BTN_MODE, KEY_NEXT/KEY_PREVIOUS, FF_RUMBLE + FF_PERIODIC;
+  acelerometro/Motion Plus en ABS_RX/RY/RZ; IR en ABS_HAT0..3.
 - Multi-mando: un hilo puente por MAC conectada, registro en `pads.json`, y
   comandos de la GUI por archivo (`commands/<MAC>.cmd`, p. ej. rumble).
 - La GUI usa PySide6; el menu de texto queda como respaldo sin entorno grafico.
@@ -190,6 +220,30 @@ de Compass **antes** de culpar a este proyecto.
 - Entrypoint GUI: `/run/media/keimer/6CB24F77B24F4534/Mis Proyectos/PS4 Connect/cmd/compass-web/main.go`.
 - Puente Go/UI: `/run/media/keimer/6CB24F77B24F4534/Mis Proyectos/PS4 Connect/internal/webui`.
 - Tareas por plataforma: `/run/media/keimer/6CB24F77B24F4534/Mis Proyectos/PS4 Connect/internal/tasks`.
+
+**Empaquetado Wails v3 en Linux (fallo conocido):**
+- `build/linux/Taskfile.yml` debe entrecomillar `"{{.ROOT_DIR}}"` en `-out`, `-builddir`,
+  `-outputdir`, `mkdir -p`, etc. Si la ruta del proyecto tiene espacios (p. ej.
+  `Mis Proyectos`), `wails3 tool package` recibe argumentos partidos y sale con
+  codigo 0 sin generar el `.deb`/`.rpm`/`.AppImage`.
+- `build/linux/nfpm/nfpm.yaml` no debe referenciar `*.exe` (ni en `name`, ni en
+  `contents.src`/`dst`, ni en el `.desktop`): el binario Linux es `bin/<APP_NAME>`.
+  Compass Go repara ambos automaticamente antes de empaquetar
+  (`ensureWailsLinuxPackaging` en `internal/tasks/wails_linux_fix.go`).
+
+**Reglas universales de identidad y carpetas de la app:**
+- Identificador de la app: `com.keimerlabs.<nombre-de-la-app>`
+  (p. ej. `com.keimerlabs.gympro`).
+- Las carpetas de datos, base de datos, logs e instalacion usan el **nombre
+  visible de la app** (p. ej. `GymPro`, `ELA Academy`), nunca el identificador
+  inverso (`com.keimerlabs.gympro`) ni un slug. Si existen instalaciones
+  previas con el identificador como carpeta, migrar sus datos automaticamente
+  a la carpeta con el nombre de la app.
+- En Windows el instalador instala en `C:\Program Files\<App>` (sin carpeta
+  de compania) y en modo usuario en `%LOCALAPPDATA%\Programs\<App>`. Los
+  datos van a `%APPDATA%\<App>` y `%LOCALAPPDATA%\<App>`. En Wails, corregir
+  `build/windows/nsis/project.nsi` para no incluir `${INFO_COMPANYNAME}` en
+  `InstallDir`.
 
 Este bloque lo gestiona Compass; editalo solo dentro de los marcadores.
 <!-- compass-go:end -->

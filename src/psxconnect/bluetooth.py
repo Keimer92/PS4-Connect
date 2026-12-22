@@ -15,6 +15,16 @@ EXCLUDE_RE = re.compile(r"xbox|x-box", re.I)
 SONY_NAME_RE = re.compile(r"dualshock|dualsense|playstation|ps4|sony", re.I)
 VENDOR_RE = re.compile(r"v([0-9A-Fa-f]{4})p", re.I)
 SONY_VENDOR = "054C"
+# Mandos Wii (Wiimote, Wii U Pro, clones): el kernel los gestiona con
+# hid-wiimote. Para que BlueZ acepte el HIDP hay que emparejarlos con el
+# boton rojo SYNC (el plugin autopair de BlueZ responde el PIN, que es la
+# direccion del adaptador). Con 1+2 no se emparejan; solo funcionan sin
+# enlace si ClassicBondedOnly=false. Se anuncian como "Nintendo RVL-CNT-01",
+# "-TR", "-UC" (Pro) o "Nintendo RVL-WBC-01".
+WIIMOTE_RE = re.compile(r"nintendo\s+rvl-(?:cnt|wbc)|wii\s*remote", re.I)
+WIIMOTE_VENDOR = "057E"
+# Lineas de escaneo que no son un dispositivo nuevo (RSSI, alias, etc.).
+SCAN_SKIP_RE = re.compile(r"^\s*\[(?:CHG|DEL)\]")
 
 DEVICE_RE = re.compile(r"Device ([0-9A-F:]{17})\s+(.*)")
 
@@ -64,7 +74,28 @@ class Device:
 
 
 def is_controller_name(name: str) -> bool:
-    return bool(CONTROLLER_RE.search(name)) and not EXCLUDE_RE.search(name)
+    return (bool(CONTROLLER_RE.search(name))
+            and not EXCLUDE_RE.search(name)
+            and not is_wiimote_name(name))
+
+
+def is_wiimote_name(name: str) -> bool:
+    """True si el nombre anuncia un mando Wii (Wiimote / Wii U Pro)."""
+    return bool(WIIMOTE_RE.search(name or ""))
+
+
+def is_wiimote_device(name: str, modalias: str = "") -> bool:
+    """True si el dispositivo es un mando Wii o un clon compatible.
+
+    El nombre basta para los Wiimote originales. Algunos clones se anuncian
+    como "Wireless Controller" con fabricante Nintendo (057E) en el modalias.
+    """
+    if is_wiimote_name(name):
+        return True
+    if not re.search(r"wireless controller", name or "", re.I):
+        return False
+    match = VENDOR_RE.search(modalias or "")
+    return bool(match and match.group(1).upper() == WIIMOTE_VENDOR)
 
 
 def is_ps4_device(name: str, modalias: str = "") -> bool:
@@ -136,6 +167,27 @@ def paired_controller_macs() -> list[str]:
     return [d.mac for d in paired_controllers()]
 
 
+def paired_wiimotes() -> list[Device]:
+    """Wiimotes emparejados en BlueZ (con el boton SYNC)."""
+    snapshot = _monitor_snapshot()
+    if snapshot is not None:
+        return [Device(mac, info["name"], info.get("modalias", ""))
+                for mac, info in snapshot.items()
+                if info["paired"]
+                and is_wiimote_device(info["name"], info.get("modalias", ""))]
+    return [d for d in list_devices("Paired") if is_wiimote_name(d.name)]
+
+
+def connected_wiimotes() -> list[Device]:
+    snapshot = _monitor_snapshot()
+    if snapshot is not None:
+        return [Device(mac, info["name"], info.get("modalias", ""))
+                for mac, info in snapshot.items()
+                if info["connected"]
+                and is_wiimote_device(info["name"], info.get("modalias", ""))]
+    return [d for d in list_devices("Connected") if is_wiimote_name(d.name)]
+
+
 def connected_controller_mac() -> str | None:
     for device in connected_controllers():
         if is_connected(device.mac):
@@ -165,18 +217,33 @@ def is_paired(mac: str) -> bool:
     return bool(re.search(r"^\s*Paired:\s*yes", info(mac), re.M))
 
 
-def scan_controllers(seconds: int = 9) -> list[str]:
-    """MACs de mandos anunciandose durante un escaneo en vivo."""
-    output = run(["bluetoothctl", "--timeout", str(seconds), "scan", "on"],
+def scan_devices(seconds: int = 9, transport: str = "on") -> list[Device]:
+    """Dispositivos con nombre vistos durante un escaneo en vivo."""
+    output = run(["bluetoothctl", "--timeout", str(seconds), "scan", transport],
                  timeout=seconds + 5)
-    found: list[str] = []
+    found: list[Device] = []
     seen: set[str] = set()
-    for device in parse_devices(output):
-        if device.mac in seen or not is_controller_name(device.name):
+    for line in output.splitlines():
+        if not line.strip() or SCAN_SKIP_RE.match(line):
             continue
-        seen.add(device.mac)
-        found.append(device.mac)
+        for device in parse_devices(line):
+            if not device.name or device.mac in seen:
+                continue
+            seen.add(device.mac)
+            found.append(device)
     return found
+
+
+def scan_controllers(seconds: int = 9) -> list[str]:
+    """MACs de mandos PS4 anunciandose durante un escaneo en vivo."""
+    return [d.mac for d in scan_devices(seconds)
+            if is_ps4_device(d.name)]
+
+
+def scan_wiimotes(seconds: int = 12) -> list[Device]:
+    """Wiimotes anunciandose. Solo BR/EDR: no usan Bluetooth LE."""
+    return [d for d in scan_devices(seconds, transport="bredr")
+            if is_wiimote_device(d.name)]
 
 
 def try_connect(mac: str, attempts: int = 3, delay: float = 1.0) -> bool:

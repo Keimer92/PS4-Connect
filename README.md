@@ -65,6 +65,7 @@ psxconnect led 0000FF      # color del LED (RRGGBB o auto)
 psxconnect status          # estado del servicio y del mando
 psxconnect diagnose        # informe de diagnóstico
 psxconnect xbox            # estado del soporte Xbox (xpad y mandos)
+psxconnect wii             # estado del soporte Wii (Wiimote / Wii U Pro)
 psxconnect uninstall       # desinstala el servicio
 psxconnect daemon          # ejecuta el puente en primer plano
 ```
@@ -72,6 +73,16 @@ psxconnect daemon          # ejecuta el puente en primer plano
 Uso normal: enciende el mando con **PS**. Si es la primera vez o el clon
 perdió la clave, ponlo en modo emparejamiento (**Share + PS**) y ejecuta
 `psxconnect pair`.
+
+Wiimote / Wii U Pro: el mando lo lleva el driver del kernel `hid-wiimote`
+(`psxconnect wii` muestra su estado). Para emparejarlo, pulsa el **botón rojo
+SYNC** (dentro de la tapa de las pilas) y ejecuta `psxconnect pair` o espera
+al servicio; BlueZ responde el PIN automáticamente. Tras emparejarlo se
+reconecta al pulsar cualquier botón. Los botones **1 + 2** no emparejan ni
+habilitan reconexión automática: solo funcionan sin emparejar si el sistema
+tiene `ClassicBondedOnly=false`. En la GUI aparece como su propia pestaña
+«Wiimote N», con el dibujo del mando, el D-pad, los botones, la batería y la
+vibración.
 
 ## Arquitectura
 

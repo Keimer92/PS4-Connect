@@ -90,6 +90,38 @@ class ControllerStateTests(unittest.TestCase):
         self.assertIn("square", self.state.buttons)
         self.assertIn("triangle", self.state.buttons)
 
+    def test_wii_buttons(self):
+        specs = (
+            (e.BTN_A, "a"), (e.BTN_B, "b"), (e.BTN_1, "one"),
+            (e.BTN_2, "two"), (e.BTN_MODE, "home"),
+            (e.KEY_NEXT, "plus"), (e.KEY_PREVIOUS, "minus"),
+        )
+        for code, name in specs:
+            self.assertTrue(controller_view.apply_event(
+                self.state, e.EV_KEY, code, 1, layout="wii"))
+            self.assertIn(name, self.state.buttons)
+            self.assertTrue(controller_view.apply_event(
+                self.state, e.EV_KEY, code, 0, layout="wii"))
+            self.assertNotIn(name, self.state.buttons)
+
+    def test_wii_dpad_is_keys(self):
+        controller_view.apply_event(
+            self.state, e.EV_KEY, e.KEY_UP, 1, layout="wii")
+        self.assertEqual(self.state.hat, (0, -1))
+        controller_view.apply_event(
+            self.state, e.EV_KEY, e.KEY_UP, 0, layout="wii")
+        self.assertEqual(self.state.hat, (0, 0))
+        controller_view.apply_event(
+            self.state, e.EV_KEY, e.KEY_RIGHT, 1, layout="wii")
+        self.assertEqual(self.state.hat, (1, 0))
+
+    def test_wii_unknown_key_ignored(self):
+        # BTN_TL (L1) no existe en el Wiimote. Ojo: BTN_SOUTH es alias de
+        # BTN_A, asi que no sirve como "desconocido".
+        self.assertFalse(controller_view.apply_event(
+            self.state, e.EV_KEY, e.BTN_TL, 1, layout="wii"))
+        self.assertEqual(self.state.buttons, set())
+
 
 
     def test_should_activate_tab(self):

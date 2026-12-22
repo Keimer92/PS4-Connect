@@ -8,7 +8,7 @@ import sys
 
 from . import (__version__, bluetooth, bridge, config, diagnostics, gui,
                pairing, paths, service)
-from .inputdev import working_controller_mac
+from .inputdev import working_controller_mac, working_wiimote_mac
 
 LED_PRESETS = {
     "1": ("Azul (clasico PS4)", "0000FF"),
@@ -102,9 +102,37 @@ def cmd_xbox(_args) -> int:
     return 0
 
 
+def cmd_wii(_args) -> int:
+    from . import wiimote
+
+    devices = wiimote.detect()
+    print("SOPORTE WII (Wiimote / Wii U Pro)")
+    print("==================================")
+    print("Driver hid-wiimote: "
+          + ("cargado" if wiimote.driver_loaded()
+             else ("disponible (se carga al conectar)"
+                   if wiimote.driver_available() else "NO disponible")))
+    if devices:
+        for device in devices:
+            print(f"  - {device.label}")
+    else:
+        print("  (ningun mando Wii conectado)")
+    print()
+    print("Para emparejar: pulsa el boton rojo SYNC (tapa de las pilas).")
+    print("El servicio lo detecta, empareja con BlueZ y lo conecta solo.")
+    print("Tras emparejarlo, se reconecta al pulsar cualquier boton.")
+    print("Con 1+2 no se empareja: solo sirve si ClassicBondedOnly=false.")
+    print("A mano: bluetoothctl scan bredr ; bluetoothctl pair <MAC> ; connect <MAC>")
+    return 0
+
+
 def cmd_test(args) -> int:
     if service.is_active():
         return _test_passive(args.seconds)
+    wii_mac = working_wiimote_mac()
+    if wii_mac:
+        print(f"Mando Wii conectado y operativo: {wii_mac}.")
+        return 0
     rc = bridge.run(test_seconds=args.seconds)
     if rc == 3:
         print("Ya hay otra instancia del puente en ejecucion. "
@@ -141,6 +169,10 @@ def _test_passive(seconds: int) -> int:
         if mac:
             print(f"Mando operativo por Bluetooth: {mac}.")
             return 0
+        wii_mac = working_wiimote_mac()
+        if wii_mac:
+            print(f"Mando Wii operativo por Bluetooth: {wii_mac}.")
+            return 0
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -160,10 +192,16 @@ def cmd_pair(_args) -> int:
         if was_active:
             _start_service()
     if ok:
+        wii_mac = working_wiimote_mac()
+        if wii_mac:
+            print(f"Conectado (Wii): {wii_mac}")
+            return 0
         macs = bluetooth.paired_controller_macs()
         print(f"Emparejado: {macs[0] if macs else 'mando'}")
         return 0
-    print("No se pudo emparejar. Pon el mando en modo Share+PS y reintenta.",
+    print("No se pudo emparejar. En un mando PS4 pulsa Share+PS; en un",
+          file=sys.stderr)
+    print("Wiimote pulsa el boton rojo SYNC (no 1+2) y reintenta.",
           file=sys.stderr)
     return 1
 
@@ -272,7 +310,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="estado del servicio y del mando")
     sub.add_parser("diagnose", help="informe de diagnostico")
     sub.add_parser("xbox", help="estado del soporte Xbox (xpad y mandos)")
-    sub.add_parser("pair", help="re-empareja (mando en modo Share+PS)")
+    sub.add_parser("wii", help="estado del soporte Wii (Wiimote / Wii U Pro)")
+    sub.add_parser("pair", help="re-empareja (PS4: Share+PS; Wii: SYNC)")
 
     test = sub.add_parser("test", help="prueba la conexion ahora")
     test.add_argument("--seconds", type=int, default=70,
@@ -294,6 +333,7 @@ COMMANDS = {
     "status": cmd_status,
     "diagnose": cmd_diagnose,
     "xbox": cmd_xbox,
+    "wii": cmd_wii,
     "pair": cmd_pair,
     "test": cmd_test,
     "led": cmd_led,

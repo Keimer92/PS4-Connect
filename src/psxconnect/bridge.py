@@ -10,7 +10,7 @@ import time
 
 from . import (bluetooth, config, gamepad, hid, inputdev, pads, paths,
                singleton)
-from .pairing import attempt_once
+from .pairing import attempt_once, attempt_wiimotes
 
 _running = True
 
@@ -403,6 +403,13 @@ def _daemon_loop(mac: str = "", scan_interval: int = 300) -> int:
                 last_connect[controller] = now
                 threading.Thread(target=bluetooth.try_connect,
                                  args=(controller,), daemon=True).start()
+            # Los mandos Wii no pasan por el puente (los lleva hid-wiimote),
+            # pero se siguen buscando aunque ya haya un mando PS4 conectado.
+            now = time.monotonic()
+            if now - last_scan >= scan_interval:
+                last_scan = now
+                threading.Thread(target=attempt_wiimotes,
+                                 daemon=True).start()
         time.sleep(2)
 
     for worker in workers.values():
