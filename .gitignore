@@ -36,3 +36,21 @@ composeApp/resources/whatsapp-engine-bundle/
 $RECYCLE.BIN/
 ehthumbs.db
 *.lnk
+
+# --- Secretos y credenciales (gestionados por Compass Go) ---
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.ppk
+keystore.properties
+key.properties
+local.properties
+google-services.json
+GoogleService-Info.plist
+github-secrets.txt
+android-signing/
+keystore-backups/
+!.env.example
